@@ -1,0 +1,330 @@
+"use strict";
+
+const { app, BrowserWindow, Menu, ipcMain } = require("electron");
+const path = require("path");
+
+const PROTOCOL = "reha-home-visit";
+const PATIENT_KEYS = [
+  "patientId",
+  "patientName",
+  "patientKana",
+  "diseaseName",
+  "careType",
+  "admissionDate",
+  "therapistName",
+  "therapistRole",
+];
+const FIELD_LIMIT = 400;
+
+let mainWindow = null;
+let initialPatientData = null;
+
+function cleanField(value) {
+  if (value == null) return "";
+  return String(value).replace(/\s+/g, " ").trim().slice(0, FIELD_LIMIT);
+}
+
+function normalizePatient(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const data = {};
+  for (const key of PATIENT_KEYS) {
+    const text = cleanField(raw[key]);
+    if (text) data[key] = text;
+  }
+  return Object.keys(data).length ? data : null;
+}
+
+function mergePatient(primary, extra) {
+  return normalizePatient({ ...(extra || {}), ...(primary || {}) });
+}
+
+function parseJsonPatient(text) {
+  const source = String(text || "").trim();
+  if (!source.startsWith("{")) return null;
+  try {
+    return normalizePatient(JSON.parse(source));
+  } catch {
+    return null;
+  }
+}
+
+function parseBase64Patient(text) {
+  const source = String(text || "").trim();
+  if (source.length < 8 || source.length > 20000 || !/^[A-Za-z0-9+/_=-]+$/.test(source)) return null;
+  try {
+    const normalized = source.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = Buffer.from(normalized, "base64").toString("utf8").trim();
+    return parseJsonPatient(decoded);
+  } catch {
+    return null;
+  }
+}
+
+function parsePatientDataValue(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return null;
+  const candidates = [raw];
+  try {
+    const decoded = decodeURIComponent(raw);
+    if (decoded !== raw) candidates.push(decoded);
+  } catch {
+    /* すでに復号済みの文字列でも続ける */
+  }
+  for (const candidate of candidates) {
+    const parsed = parseJsonPatient(candidate) || parseBase64Patient(candidate);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function parseProtocolUrl(raw) {
+  if (typeof raw !== "string" || !raw.startsWith(`${PROTOCOL}://`)) return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  const data = {};
+  for (const key of PATIENT_KEYS) {
+    const text = cleanField(url.searchParams.get(key));
+    if (text) data[key] = text;
+  }
+  return Object.keys(data).length ? data : null;
+}
+
+function parseArgv(argv) {
+  const data = {};
+  const args = Array.isArray(argv) ? argv : [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (typeof arg !== "string") continue;
+    if (arg.startsWith(`${PROTOCOL}://`)) {
+      Object.assign(data, parseProtocolUrl(arg) || {});
+      continue;
+    }
+    if (!arg.startsWith("--")) continue;
+    const body = arg.slice(2);
+    const eq = body.indexOf("=");
+    const key = eq === -1 ? body : body.slice(0, eq);
+    let value = eq === -1 ? "" : body.slice(eq + 1);
+    if (eq === -1) {
+      const next = args[index + 1];
+      if (typeof next === "string" && !next.startsWith("-")) {
+        value = next;
+        index += 1;
+      }
+    }
+    if (key === "patientData") {
+      Object.assign(data, parsePatientDataValue(value) || {});
+      continue;
+    }
+    if (!PATIENT_KEYS.includes(key)) continue;
+    const text = cleanField(value);
+    if (text) data[key] = text;
+  }
+  return Object.keys(data).length ? data : null;
+}
+
+function registerProtocol() {
+  try {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+      app.setAsDefaultProtocolClient(PROTOCOL);
+    }
+  } catch (error) {
+    console.error(error && error.message ? error.message : "protocol registration failed");
+  }
+}
+
+function focusMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function deliverPatientData(data) {
+  const normalized = normalizePatient(data);
+  if (!normalized) return;
+  initialPatientData = normalized;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const contents = mainWindow.webContents;
+  if (!contents || contents.isDestroyed() || contents.isLoading()) return;
+  contents.send("patient-data-received", normalized);
+}
+
+function printContents(contents) {
+  return new Promise((resolve, reject) => {
+    contents.print({ silent: false, printBackground: true }, (success, failureReason) => {
+      if (success) resolve();
+      else reject(new Error(failureReason || "print failed"));
+    });
+  });
+}
+
+function buildMenu() {
+  const isMac = process.platform === "darwin";
+  const template = [];
+
+  if (isMac) {
+    template.push({
+      label: app.name,
+      submenu: [
+        { label: "家屋調査報告書について", role: "about" },
+        { type: "separator" },
+        { label: "隠す", role: "hide" },
+        { label: "ほかを隠す", role: "hideOthers" },
+        { label: "すべて表示", role: "unhide" },
+        { type: "separator" },
+        { label: "終了", role: "quit" },
+      ],
+    });
+  }
+
+  template.push({
+    label: "ファイル",
+    submenu: [
+      {
+        label: "印刷",
+        accelerator: "CmdOrCtrl+P",
+        click: () => {
+          if (!mainWindow || mainWindow.isDestroyed()) return;
+          mainWindow.webContents.executeJavaScript("document.querySelector('[data-app=\"print\"]')?.click()");
+        },
+      },
+      ...(isMac ? [] : [{ type: "separator" }, { label: "終了", role: "quit" }]),
+    ],
+  });
+
+  template.push({
+    label: "編集",
+    submenu: [
+      { label: "元に戻す", role: "undo" },
+      { label: "やり直す", role: "redo" },
+      { type: "separator" },
+      { label: "切り取り", role: "cut" },
+      { label: "コピー", role: "copy" },
+      { label: "貼り付け", role: "paste" },
+      { label: "すべてを選択", role: "selectAll" },
+    ],
+  });
+
+  const viewSubmenu = [
+    { label: "再読み込み", role: "reload" },
+    { label: "強制再読み込み", role: "forceReload" },
+    { type: "separator" },
+    { label: "実際のサイズ", role: "resetZoom" },
+    { label: "拡大", role: "zoomIn" },
+    { label: "縮小", role: "zoomOut" },
+    { type: "separator" },
+    { label: "全画面表示", role: "togglefullscreen" },
+  ];
+  if (!app.isPackaged) {
+    viewSubmenu.push({ type: "separator" }, { label: "開発者ツール", role: "toggleDevTools" });
+  }
+  template.push({ label: "表示", submenu: viewSubmenu });
+
+  if (!isMac) {
+    template.push({
+      label: "ヘルプ",
+      submenu: [
+        {
+          label: "家屋調査報告書について",
+          click: async () => {
+            const { dialog } = require("electron");
+            await dialog.showMessageBox(mainWindow, {
+              type: "info",
+              title: "家屋調査報告書",
+              message: "reha-home-visit",
+              detail: `伊藤内科医院 リハビリテーション部\n家屋調査報告書作成アプリ ${app.getVersion()}`,
+            });
+          },
+        },
+      ],
+    });
+  }
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1320,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 700,
+    show: false,
+    backgroundColor: "#f4f7f8",
+    title: "家屋調査報告書",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.once("ready-to-show", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
+  });
+
+  mainWindow.webContents.on("did-finish-load", () => {
+    if (initialPatientData && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("patient-data-received", initialPatientData);
+    }
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+
+  mainWindow.loadFile(path.join(__dirname, "index.html"));
+}
+
+ipcMain.handle("get-initial-patient-data", () => initialPatientData);
+ipcMain.handle("print-report", async (event) => {
+  try {
+    await printContents(event.sender);
+    return { ok: true };
+  } catch (error) {
+    const message = error && error.message ? String(error.message) : "print failed";
+    const cancelled = /cancel/i.test(message);
+    return { ok: false, cancelled, message: cancelled ? "" : message };
+  }
+});
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  registerProtocol();
+
+  app.on("second-instance", (_event, argv) => {
+    const incoming = parseArgv(argv);
+    if (incoming) deliverPatientData(incoming);
+    focusMainWindow();
+  });
+
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    const incoming = parseProtocolUrl(url);
+    if (incoming) deliverPatientData(incoming);
+    focusMainWindow();
+  });
+
+  app.whenReady().then(() => {
+    initialPatientData = mergePatient(initialPatientData, parseArgv(process.argv));
+    buildMenu();
+    createWindow();
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+}

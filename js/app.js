@@ -1158,6 +1158,17 @@ async function decodePrintImages() {
 async function doPrint() {
   renderPrint();
   await decodePrintImages();
+  if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
+    try {
+      const result = await window.electronAPI.printReport();
+      if (result && result.ok === false && !result.cancelled && result.message) {
+        toast("印刷を開始できませんでした。", "error");
+      }
+    } catch {
+      toast("印刷を開始できませんでした。", "error");
+    }
+    return;
+  }
   window.print();
 }
 
@@ -1335,14 +1346,112 @@ function hasFiles(event) {
   return Boolean(event.dataTransfer && [...event.dataTransfer.types].includes("Files"));
 }
 
+const LAUNCH_KEYS = [
+  "patientId",
+  "patientName",
+  "patientKana",
+  "diseaseName",
+  "careType",
+  "admissionDate",
+  "therapistName",
+  "therapistRole",
+];
+
+let appReady = false;
+let lastLaunchKey = "";
+let launchChain = Promise.resolve();
+const pendingLaunch = [];
+
+function queryFromObject(source) {
+  if (!source || typeof source !== "object") return null;
+  const query = {};
+  let any = false;
+  for (const key of LAUNCH_KEYS) {
+    const value = source[key];
+    if (typeof value !== "string") continue;
+    const text = value.trim();
+    if (!text) continue;
+    query[key] = text;
+    any = true;
+  }
+  return any ? query : null;
+}
+
+function mergeQuery(base, extra) {
+  if (!base && !extra) return null;
+  return { ...(base || {}), ...(extra || {}) };
+}
+
+function queryKey(query) {
+  return JSON.stringify(LAUNCH_KEYS.map((key) => (query && query[key]) || ""));
+}
+
+async function openLinkedReport(query) {
+  if (!query) return;
+  const key = queryKey(query);
+  if (key === lastLaunchKey) return;
+  const ok = await flushSave();
+  if (ok === false) return;
+  lastLaunchKey = key;
+  const next = createNewReport();
+  const linked = applyQuery(next, query);
+  applyReport(next, { persisted: false });
+  renderPrint();
+  if (linked) {
+    markDirty();
+    toast("連携された患者情報を入力しました。");
+  }
+}
+
+function queueLinkedReport(query) {
+  launchChain = launchChain.then(
+    () => openLinkedReport(query),
+    () => openLinkedReport(query),
+  );
+}
+
+function handleExternalPatient(source) {
+  const query = queryFromObject(source);
+  if (!query) return;
+  if (!appReady) {
+    pendingLaunch.push(query);
+    return;
+  }
+  queueLinkedReport(query);
+}
+
+if (window.electronAPI && typeof window.electronAPI.onPatientDataReceived === "function") {
+  window.electronAPI.onPatientDataReceived(handleExternalPatient);
+}
+
+async function readLaunchQuery() {
+  const fromUrl = readQuery();
+  let fromElectron = null;
+  if (window.electronAPI && typeof window.electronAPI.getInitialPatientData === "function") {
+    try {
+      fromElectron = queryFromObject(await window.electronAPI.getInitialPatientData());
+    } catch {
+      fromElectron = null;
+    }
+  }
+  return mergeQuery(fromUrl, fromElectron);
+}
+
+function finishLaunch(query) {
+  if (query) lastLaunchKey = queryKey(query);
+  appReady = true;
+  const queued = pendingLaunch.splice(0);
+  for (const item of queued) queueLinkedReport(item);
+}
+
 async function init() {
   buildChoices();
   buildMeasureFields();
   bindEvents();
-  const query = readQuery();
+  const query = await readLaunchQuery();
   const next = createNewReport();
   const linked = applyQuery(next, query);
-  if (query) {
+  if (readQuery()) {
     const url = new URL(window.location.href);
     url.search = "";
     history.replaceState(null, "", `${url.pathname}${url.hash}`);
@@ -1352,12 +1461,14 @@ async function init() {
   try {
     await db.openDB();
   } catch {
-    toast("このブラウザでは報告書を保存できません。印刷はできます。", "error");
+    finishLaunch(query);
+    toast("この環境では報告書を保存できません。印刷はできます。", "error");
     const boot = document.getElementById("boot-error");
     boot.hidden = false;
-    boot.textContent = "保存機能を使えないブラウザです。Chrome、Edge、Safari の新しい版で開き直してください。";
+    boot.textContent = "保存機能を使えない環境です。アプリを開き直すか、Chrome または Edge で開いてください。";
     return;
   }
+  finishLaunch(query);
   if (linked) {
     markDirty();
     toast("連携された患者情報を入力しました。");
@@ -1369,6 +1480,6 @@ init().catch((error) => {
   const boot = document.getElementById("boot-error");
   if (boot) {
     boot.hidden = false;
-    boot.textContent = "起動に失敗しました。Live Server などで開き直してください。";
+    boot.textContent = "起動に失敗しました。アプリを開き直してください。";
   }
 });

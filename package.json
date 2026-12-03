@@ -1,0 +1,65 @@
+{
+  "name": "reha-home-visit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "伊藤内科医院 リハビリテーション部 家屋調査報告書作成アプリ",
+  "main": "main.js",
+  "author": "伊藤内科医院 リハビリテーション部",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cannotfly1020-hub/reha-home-visit.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win",
+    "build:mac": "electron-builder --mac",
+    "build": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "jp.itonaika.reha-home-visit",
+    "productName": "reha-home-visit",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "css/**/*",
+      "js/**/*",
+      "package.json"
+    ],
+    "protocols": [
+      {
+        "name": "Reha Home Visit Protocol",
+        "schemes": ["reha-home-visit"]
+      }
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "cannotfly1020-hub",
+      "repo": "reha-home-visit"
+    },
+    "win": {
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "家屋調査報告書"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.${ext}"
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "category": "public.app-category.medical"
+    }
+  }
+}

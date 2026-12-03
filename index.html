@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>家屋調査報告書</title>
+    <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/print.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#editor">入力へ進む</a>
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="header-row">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">家</div>
+            <div>
+              <h1>家屋調査報告書</h1>
+              <p>退院前訪問指導</p>
+            </div>
+          </div>
+          <p id="current-patient" class="current-patient">新しい報告書</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-secondary" data-app="new">新規作成</button>
+          <button type="button" class="btn btn-secondary" data-app="list">保存済み一覧</button>
+          <button type="button" class="btn btn-secondary" data-app="export">JSON出力</button>
+          <button type="button" class="btn btn-secondary" data-app="import">JSON復元</button>
+          <button type="button" class="btn btn-secondary" data-app="preview" aria-pressed="false">印刷プレビュー</button>
+          <button type="button" class="btn btn-primary" data-app="print">印刷 / PDF</button>
+          <p id="save-state" class="save-state" data-state="idle">
+            <span class="save-dot" aria-hidden="true"></span>
+            <span id="save-text">自動保存 待機</span>
+          </p>
+        </div>
+      </div>
+    </header>
+
+    <main id="editor">
+      <p id="boot-error" class="boot-error" hidden></p>
+      <nav class="step-nav" aria-label="入力手順">
+        <a href="#sec-basic">① 基本情報</a>
+        <a href="#sec-measure">実測メモ</a>
+        <a href="#sec-photos">② 写真</a>
+        <a href="#sec-findings">③ 所見・印刷</a>
+      </nav>
+      <div id="patient-banner" class="patient-banner" hidden></div>
+
+      <details id="sec-basic" class="section" open>
+        <summary>
+          <span class="step-no">1</span>
+          <span>基本情報・現場の参加者</span>
+        </summary>
+        <div class="section-body">
+          <p class="section-lead">
+            調査日は今日が入ります。患者管理システムから開いたときは、氏名などの基本情報が自動で入ります。
+          </p>
+          <div class="form-grid">
+            <label class="field">
+              <span>調査日</span>
+              <input id="survey-date" type="date" data-bind="surveyDate" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>患者ID</span>
+              <input id="patient-id" type="text" data-bind="patientId" autocomplete="off" placeholder="例: 001234" />
+            </label>
+            <label class="field">
+              <span>患者氏名</span>
+              <input id="patient-name" type="text" data-bind="patientName" autocomplete="off" placeholder="山田 太郎" />
+            </label>
+            <label class="field">
+              <span>フリガナ</span>
+              <input id="patient-kana" type="text" data-bind="patientKana" autocomplete="off" placeholder="ヤマダ タロウ" />
+            </label>
+            <label class="field span-2">
+              <span>疾患名</span>
+              <input id="disease-name" type="text" data-bind="diseaseName" autocomplete="off" placeholder="例: 脳梗塞、右大腿骨頸部骨折" />
+            </label>
+            <label class="field">
+              <span>介護度</span>
+              <select id="care-level" data-bind="careLevel"></select>
+            </label>
+            <label class="field">
+              <span>介護度の補足</span>
+              <input id="care-note" type="text" data-bind="careLevelNote" autocomplete="off" placeholder="例: 区分変更中" />
+            </label>
+            <label class="field">
+              <span>入院日</span>
+              <input id="admission-date" type="date" data-bind="admissionDate" autocomplete="off" />
+            </label>
+            <div class="span-2">
+              <p class="block-label">参加者</p>
+              <div id="participant-list" class="checks"></div>
+            </div>
+            <label class="field span-2">
+              <span>参加者メモ</span>
+              <input
+                id="participant-note"
+                type="text"
+                data-bind="participantNote"
+                autocomplete="off"
+                placeholder="例: 長男、担当ケアマネ、住宅改修業者"
+              />
+            </label>
+            <label class="field">
+              <span>職種</span>
+              <select id="therapist-role" data-bind="therapistRole"></select>
+            </label>
+            <label class="field">
+              <span>担当セラピスト</span>
+              <input id="therapist-name" type="text" data-bind="therapistName" autocomplete="off" placeholder="山田 太郎" />
+            </label>
+          </div>
+        </div>
+      </details>
+
+      <details id="sec-measure" class="section">
+        <summary>
+          <span class="step-no">1</span>
+          <span>環境評価・実測寸法</span>
+        </summary>
+        <div class="section-body">
+          <p class="section-lead">測った項目だけ入力します。空欄は印刷されません。</p>
+          <div id="measure-root"></div>
+        </div>
+      </details>
+
+      <details id="sec-photos" class="section" open>
+        <summary>
+          <span class="step-no">2</span>
+          <span>現場写真とコメント</span>
+          <span id="photo-count-label" class="summary-meta">0枚</span>
+        </summary>
+        <div class="section-body">
+          <p class="section-lead">
+            写真をまとめて入れるとカードになります。場所を選び、定型文を押すとコメントに追記されます。
+          </p>
+          <div id="dropzone" class="dropzone" tabindex="0" role="region" aria-label="写真の追加">
+            <p class="drop-title">写真をここにまとめてドロップ</p>
+            <p class="drop-status">長辺1200pxのJPEGに自動圧縮します</p>
+            <button type="button" class="btn btn-secondary" id="btn-add-photo">ファイルを選択</button>
+            <input id="photo-input" type="file" accept="image/*" multiple hidden />
+          </div>
+          <p id="photo-empty" class="empty-photos">まだ写真がありません。上の枠にまとめてドロップできます。</p>
+          <div id="photo-list" class="photo-list"></div>
+        </div>
+      </details>
+
+      <details id="sec-findings" class="section" open>
+        <summary>
+          <span class="step-no">3</span>
+          <span>総合所見と印刷</span>
+        </summary>
+        <div class="section-body">
+          <p class="section-lead">提案と総合所見は、報告書の後半にまとめて印刷されます。</p>
+          <div class="stack-fields">
+            <label class="field">
+              <span>住宅改修・福祉用具の提案</span>
+              <textarea class="prose-input" data-bind="housingProposal" placeholder="手すり、段差解消、福祉用具の提案をまとめます。"></textarea>
+            </label>
+            <label class="field">
+              <span>リハビリ総合所見</span>
+              <textarea class="prose-input" data-bind="rehabFindings" placeholder="動作能力と、退院後の生活で優先することを書きます。"></textarea>
+            </label>
+            <div class="end-actions">
+              <button type="button" class="btn btn-secondary" data-app="preview" aria-pressed="false">印刷プレビュー</button>
+              <button type="button" class="btn btn-primary" data-app="print">印刷 / PDF</button>
+            </div>
+          </div>
+        </div>
+      </details>
+    </main>
+
+    <footer class="screen-footer">
+      <p>伊藤内科医院 リハビリテーション部</p>
+      <p>
+        報告書はこのブラウザの中に保存されます。共用の端末では JSON出力でバックアップし、取り扱いに注意してください。ES
+        Modules のため、フォルダを直接開かず Live Server などで表示してください。
+      </p>
+    </footer>
+
+    <div id="print-host" class="print-host">
+      <div id="print-root" class="print-root" aria-hidden="true"></div>
+    </div>
+
+    <div id="list-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="list-title">
+      <div class="modal-backdrop" data-list-close></div>
+      <div class="modal-panel list-panel">
+        <div class="modal-head">
+          <h2 id="list-title">保存済みの報告書</h2>
+          <button type="button" class="btn btn-secondary" data-list-close>閉じる</button>
+        </div>
+        <div class="list-tools">
+          <input id="list-search" type="search" placeholder="患者氏名・患者ID・調査日で検索" autocomplete="off" />
+          <p id="list-count" class="hint" aria-live="polite"></p>
+        </div>
+        <div id="list-body" class="list-body"></div>
+      </div>
+    </div>
+
+    <div id="marker-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="marker-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel marker-panel">
+        <div class="modal-head">
+          <h2 id="marker-title">写真マーキング</h2>
+          <button type="button" class="btn btn-secondary" data-marker-action="close">閉じる</button>
+        </div>
+        <div class="marker-toolbar">
+          <div class="tool-group" role="radiogroup" aria-label="描画ツール">
+            <button type="button" data-tool="line" aria-pressed="true">直線</button>
+            <button type="button" data-tool="arrow" aria-pressed="false">矢印</button>
+            <button type="button" data-tool="circle" aria-pressed="false">丸囲み</button>
+            <button type="button" data-tool="freehand" aria-pressed="false">フリーハンド</button>
+          </div>
+          <div class="tool-group" role="radiogroup" aria-label="色">
+            <button type="button" class="swatch swatch-red" data-color="#e11d48" aria-pressed="true" aria-label="赤"></button>
+            <button type="button" class="swatch swatch-blue" data-color="#2563eb" aria-pressed="false" aria-label="青"></button>
+            <button type="button" class="swatch swatch-yellow" data-color="#eab308" aria-pressed="false" aria-label="黄"></button>
+          </div>
+          <div class="tool-group" role="radiogroup" aria-label="線の太さ">
+            <button type="button" data-width="8" aria-pressed="false">細</button>
+            <button type="button" data-width="16" aria-pressed="true">中</button>
+            <button type="button" data-width="28" aria-pressed="false">太</button>
+          </div>
+          <div class="tool-group">
+            <button type="button" data-marker-action="undo">1つ戻す</button>
+            <button type="button" data-marker-action="clear">すべて消去</button>
+          </div>
+        </div>
+        <p class="marker-hint">
+          直線は手すりの予定、矢印は段差や動線、丸囲みは注目箇所に使います。元の写真は残るので、あとから描き直せます。Ctrl+Z（Macは⌘Z）で一つ戻せます。
+        </p>
+        <div class="marker-stage">
+          <canvas id="marker-canvas"></canvas>
+        </div>
+        <div class="modal-foot">
+          <p id="marker-status" class="marker-status"></p>
+          <button type="button" class="btn btn-primary" data-marker-action="save">保存して反映</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+    <input id="import-input" type="file" accept="application/json,.json" hidden />
+
+    <noscript>
+      <p class="boot-error">JavaScriptを有効にして、Live Server などで開き直してください。</p>
+    </noscript>
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

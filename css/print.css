@@ -1,0 +1,248 @@
+/* 画面では 0×0 の箱にしまい、プレビューと印刷のときだけ流し込む。
+   display:none にすると Chrome が印刷時に写真を落とすことがある。 */
+
+.print-host {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.print-root {
+  width: 210mm;
+  background: white;
+  color: #111;
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.5;
+}
+
+.preview-only {
+  display: none;
+}
+
+body.print-preview {
+  background: #c5d0d4;
+}
+
+body.print-preview #editor,
+body.print-preview .screen-footer {
+  display: none;
+}
+
+body.print-preview .preview-only {
+  display: block;
+  margin: 0 0 4mm;
+}
+
+body.print-preview .print-host {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  pointer-events: auto;
+}
+
+body.print-preview .print-root {
+  width: 210mm;
+  min-height: 297mm;
+  margin: 24px auto 48px;
+  padding: 12mm 11mm 14mm;
+  box-shadow: 0 16px 50px rgba(16, 32, 36, 0.18);
+}
+
+.print-doc-head {
+  margin: 0 0 4mm;
+  text-align: center;
+}
+
+.print-title {
+  margin: 0;
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", "Yu Gothic", serif;
+  font-size: 18pt;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+}
+
+.print-root h2 {
+  font-size: 12pt;
+  margin: 4.5mm 0 2mm;
+  padding-bottom: 1mm;
+  border-bottom: 1px solid #111;
+  font-weight: 700;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.print-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.print-table th,
+.print-table td {
+  border: 1px solid #222;
+  padding: 1.3mm 2mm;
+  vertical-align: top;
+  text-align: left;
+  word-break: break-word;
+}
+
+.print-table th {
+  width: 28mm;
+  background: #f0f0f0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.print-table tr,
+.print-photo-table,
+.print-photo-table tr,
+.print-photo-table td,
+.print-sign,
+.print-prose {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.print-measure th.place {
+  width: 32mm;
+  background: #f3f4f6;
+}
+
+.print-measure th.item {
+  width: 40mm;
+}
+
+.print-photo-table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid #222;
+  margin: 0 0 4mm;
+}
+
+.print-photo-table td {
+  vertical-align: top;
+  padding: 2.5mm;
+}
+
+.print-photo-img {
+  width: 46%;
+}
+
+.print-photo-text {
+  width: 54%;
+}
+
+.print-photo-img img {
+  display: block;
+  max-width: 100%;
+  max-height: 52mm;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.print-photo-no,
+.print-badge {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.print-photo-no {
+  min-width: 5mm;
+  margin-right: 2mm;
+  font-weight: 700;
+}
+
+.print-badge {
+  border: 1px solid #111;
+  padding: 0.3mm 1.8mm;
+  font-size: 9.5pt;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.print-comment {
+  white-space: pre-wrap;
+  margin: 2mm 0 0;
+  min-height: 1.4em;
+}
+
+.print-prose {
+  border: 1px solid #222;
+  min-height: 28mm;
+  padding: 2.5mm 3mm;
+  white-space: pre-wrap;
+}
+
+.print-sign {
+  width: 78mm;
+  margin: 10mm 0 0 auto;
+  padding-top: 3mm;
+  border-top: 1px solid #222;
+  line-height: 1.7;
+}
+
+.print-sign p {
+  margin: 0;
+}
+
+.print-sign-name {
+  letter-spacing: 0.04em;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 12mm 11mm 14mm 11mm;
+}
+
+@media print {
+  .skip-link,
+  .app-header,
+  #editor,
+  .screen-footer,
+  .modal,
+  .toast,
+  .preview-only {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: white !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .print-host {
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    pointer-events: auto !important;
+  }
+
+  .print-root {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+  }
+
+  .print-table th,
+  .print-badge,
+  .print-photo-img img {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

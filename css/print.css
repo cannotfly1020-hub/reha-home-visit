@@ -53,17 +53,26 @@ body.print-preview .print-root {
 }
 
 .print-doc-head {
-  margin: 0 0 4mm;
-  text-align: center;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8mm;
+  margin: 0 0 5mm;
+  text-align: left;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .print-title {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   font-family: "Yu Mincho", "Hiragino Mincho ProN", "Yu Gothic", serif;
-  font-size: 18pt;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  line-height: 1.4;
+  font-size: 17pt;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+  text-align: left;
 }
 
 .print-root h2 {
@@ -181,11 +190,15 @@ body.print-preview .print-root {
 }
 
 .print-sign {
-  width: 78mm;
-  margin: 10mm 0 0 auto;
-  padding-top: 3mm;
-  border-top: 1px solid #222;
-  line-height: 1.7;
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 68mm;
+  margin: 0;
+  padding: 0 0 0.6mm;
+  border: 0;
+  text-align: right;
+  font-size: 8.5pt;
+  line-height: 1.45;
 }
 
 .print-sign p {

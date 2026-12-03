@@ -4,6 +4,7 @@ import { createCanvasMarker } from "./canvas-marker.js";
 import {
   CARE_LEVELS,
   CLINIC,
+  LEGACY_LOCATION_TAGS,
   LOCATION_TAGS,
   MEASUREMENT_GROUPS,
   PARTICIPANTS,
@@ -198,6 +199,13 @@ function sanitizeAnnotation(raw) {
   return { tool, color, width, x1, y1, x2, y2 };
 }
 
+function acceptedLocationTag(value) {
+  if (typeof value !== "string") return "";
+  const tag = value.trim();
+  if (LOCATION_TAGS.includes(tag) || LEGACY_LOCATION_TAGS.includes(tag)) return tag;
+  return "";
+}
+
 function normalizePhoto(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (typeof raw.originalImage !== "string" || !raw.originalImage.startsWith("data:image/")) return null;
@@ -212,7 +220,7 @@ function normalizePhoto(raw) {
     typeof raw.annotatedImage === "string" && raw.annotatedImage.startsWith("data:image/") ? raw.annotatedImage : "";
   return {
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : createId(),
-    locationTag: LOCATION_TAGS.includes(raw.locationTag) ? raw.locationTag : "",
+    locationTag: acceptedLocationTag(raw.locationTag),
     comment: str(raw.comment),
     originalImage: raw.originalImage,
     annotatedImage,
@@ -624,7 +632,9 @@ function renderPhotoCard(photo, index, total) {
   ]);
   const select = h("select", { "data-field": "location", "data-id": photo.id, "aria-label": "場所" });
   select.append(h("option", { value: "" }, "場所を選択"));
-  for (const tag of LOCATION_TAGS) {
+  const tags = LOCATION_TAGS.slice();
+  if (photo.locationTag && !tags.includes(photo.locationTag)) tags.push(photo.locationTag);
+  for (const tag of tags) {
     const option = h("option", { value: tag }, tag);
     if (photo.locationTag === tag) option.selected = true;
     select.append(option);
@@ -1044,7 +1054,7 @@ function renderPrint() {
   blocks.push(buildTitle(), buildInfoTable());
   const measures = buildMeasureSection();
   if (measures) blocks.push(measures);
-  blocks.push(buildPhotoSection(), buildFindings(), buildSignature());
+  blocks.push(buildPhotoSection(), buildFindings());
   printRoot.replaceChildren(...blocks);
   const previewing = document.body.classList.contains("print-preview");
   printRoot.setAttribute("aria-hidden", previewing ? "false" : "true");
@@ -1053,7 +1063,15 @@ function renderPrint() {
 
 function buildTitle() {
   const name = report.patientName.trim() || "〇〇〇〇";
-  return h("header", { class: "print-doc-head" }, [h("h1", { class: "print-title" }, `${name}様 家屋調査報告書`)]);
+  const role = THERAPIST_ROLES.includes(report.therapistRole) ? report.therapistRole : "理学療法士";
+  const therapist = report.therapistName.trim() || "〇〇 〇〇";
+  return h("header", { class: "print-doc-head" }, [
+    h("h1", { class: "print-title" }, `${name}様 家屋調査報告書`),
+    h("div", { class: "print-sign" }, [
+      h("p", {}, `${CLINIC.name} ${CLINIC.department}`),
+      h("p", { class: "print-sign-name" }, `${role}　${therapist}`),
+    ]),
+  ]);
 }
 
 function buildInfoTable() {
@@ -1133,15 +1151,6 @@ function buildFindings() {
     h("div", { class: "print-prose" }, report.housingProposal.trim()),
     h("h2", {}, "リハビリ総合所見"),
     h("div", { class: "print-prose" }, report.rehabFindings.trim()),
-  ]);
-}
-
-function buildSignature() {
-  const role = THERAPIST_ROLES.includes(report.therapistRole) ? report.therapistRole : "理学療法士";
-  const name = report.therapistName.trim() || "〇〇 〇〇";
-  return h("footer", { class: "print-sign" }, [
-    h("p", {}, `${CLINIC.name} ${CLINIC.department}`),
-    h("p", { class: "print-sign-name" }, `${role}　${name}`),
   ]);
 }
 

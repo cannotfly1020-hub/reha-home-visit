@@ -11,6 +11,7 @@ import {
   PARTICIPANTS,
   THERAPIST_ROLES,
   emptyMeasurements,
+  measurementMemo,
   phrasesFor,
 } from "./templates.js";
 
@@ -472,15 +473,27 @@ function buildMeasureFields() {
         autocomplete: "off",
         inputmode: field.unit === "cm" ? "decimal" : "text",
       });
-      const nodes = [h("span", {}, fieldLabel(field)), input];
+      const label = h("label", {}, [h("span", {}, fieldLabel(field)), input]);
+      const nodes = [label];
       if (field.suggestions?.length) {
         const listId = `dl-${group.id}-${field.key}`;
         input.setAttribute("list", listId);
         const dataList = h("datalist", { id: listId });
-        for (const suggestion of field.suggestions) dataList.append(h("option", { value: suggestion }));
-        nodes.push(dataList);
+        const chips = h("div", { class: "quick-chips" });
+        for (const suggestion of field.suggestions) {
+          dataList.append(h("option", { value: suggestion }));
+          const chip = h(
+            "button",
+            { type: "button", class: "chip quick-chip", "data-measure-chip": suggestion },
+            suggestion,
+          );
+          chip.dataset.bindTarget = `measurements.${group.id}.${field.key}`;
+          chips.append(chip);
+        }
+        label.append(dataList);
+        nodes.push(chips);
       }
-      grid.append(h("label", { class: "field" }, nodes));
+      grid.append(h("div", { class: "field" }, nodes));
     }
     root.append(h("fieldset", { class: "measure-card" }, [h("legend", {}, group.title), grid]));
   }
@@ -496,6 +509,7 @@ function fillForm(next) {
     box.checked = next.participants.includes(box.dataset.participant);
   }
   filling = false;
+  syncAllMeasureChips();
   renderPhotos();
   updateHeading();
   document.getElementById("sec-measure").open = hasMeasurements(next);
@@ -763,6 +777,11 @@ function renderPhotoCard(photo, index, total) {
   textarea.value = photo.comment;
   const chips = h("div", { class: "chips" });
   fillChips(chips, photo);
+  const applyMeasure = h(
+    "button",
+    { type: "button", class: "btn btn-secondary btn-small", "data-action": "apply-measure", "data-id": photo.id },
+    "📋 調査票メモを反映",
+  );
   const up = h("button", { type: "button", class: "btn btn-secondary btn-small", "data-action": "up", "data-id": photo.id }, "上へ");
   const down = h("button", { type: "button", class: "btn btn-secondary btn-small", "data-action": "down", "data-id": photo.id }, "下へ");
   if (index === 0) up.disabled = true;
@@ -788,6 +807,7 @@ function renderPhotoCard(photo, index, total) {
     h("div", { class: "photo-main" }, [
       select,
       textarea,
+      applyMeasure,
       chips,
       h("div", { class: "photo-tools" }, [
         up,
@@ -809,6 +829,72 @@ function renderPhotos() {
     photoList.append(renderPhotoCard(photo, index, report.photos.length));
   });
   updatePhotoCount();
+}
+
+function syncMeasureChips(input) {
+  if (!input?.dataset?.bind?.startsWith("measurements.")) return;
+  const field = input.closest(".field");
+  if (!field) return;
+  for (const chip of field.querySelectorAll("[data-measure-chip]")) {
+    chip.setAttribute("aria-pressed", chip.dataset.measureChip === input.value.trim() ? "true" : "false");
+  }
+}
+
+function syncAllMeasureChips() {
+  for (const input of document.querySelectorAll("#measure-root input[data-bind]")) syncMeasureChips(input);
+}
+
+function writePhotoComment(photo, { focus = false } = {}) {
+  const textarea = document.querySelector(`[data-photo-id="${cssEscape(photo.id)}"] textarea`);
+  if (!textarea) return;
+  textarea.value = photo.comment;
+  if (!focus) return;
+  const end = photo.comment.length;
+  textarea.focus();
+  textarea.setSelectionRange(end, end);
+}
+
+function applyMeasureToPhoto(photo, { silent = false } = {}) {
+  if (!photo.locationTag) {
+    if (!silent) toast("場所を選んでから調査票メモを反映してください");
+    return "notag";
+  }
+  const memo = measurementMemo(photo.locationTag, report.measurements);
+  if (!memo) {
+    if (!silent) toast("該当場所の調査票メモが未入力です");
+    return "empty";
+  }
+  if (photo.comment.includes(memo)) {
+    if (!silent) toast("このカードには同じ調査票メモがすでに入っています");
+    return "duplicate";
+  }
+  photo.comment = photo.comment.trim() ? `${photo.comment.replace(/\s+$/, "")}\n${memo}` : memo;
+  writePhotoComment(photo, { focus: !silent });
+  return "applied";
+}
+
+function applyMeasureFor(photoId) {
+  const photo = findPhoto(photoId);
+  if (!photo) return;
+  if (applyMeasureToPhoto(photo) === "applied") markDirty();
+}
+
+function applyMeasuresToAll() {
+  if (!report.photos.length) {
+    toast("写真カードがまだありません");
+    return;
+  }
+  let applied = 0;
+  for (const photo of report.photos) {
+    if (applyMeasureToPhoto(photo, { silent: true }) === "applied") applied += 1;
+  }
+  if (!applied) {
+    const hasMemo = report.photos.some((photo) => measurementMemo(photo.locationTag, report.measurements));
+    toast(hasMemo ? "反映できる新しい調査票メモはありません" : "該当場所の調査票メモが未入力です");
+    return;
+  }
+  markDirty();
+  toast(`${applied}件のカードに調査票メモを反映しました`);
 }
 
 function insertChip(photoId, phrase) {
@@ -1433,13 +1519,17 @@ function bindEvents() {
       else if (action === "import") importInput.click();
       else if (action === "preview") setPreviewMode(!document.body.classList.contains("print-preview"));
       else if (action === "print") doPrint();
+      else if (action === "apply-measures") applyMeasuresToAll();
       return;
     }
     if (event.target.closest("#btn-banner-list")) openList(report.patientId.trim());
     if (event.target.closest("[data-list-close]")) closeList();
   });
 
-  editor.addEventListener("input", (event) => assignFromControl(event.target));
+  editor.addEventListener("input", (event) => {
+    assignFromControl(event.target);
+    syncMeasureChips(event.target);
+  });
   editor.addEventListener("change", (event) => {
     const target = event.target;
     if (target.dataset && target.dataset.bind) assignFromControl(target);
@@ -1458,6 +1548,7 @@ function bindEvents() {
     const id = button.dataset.id;
     const action = button.dataset.action;
     if (action === "chip") insertChip(id, button.dataset.phrase);
+    else if (action === "apply-measure") applyMeasureFor(id);
     else if (action === "up") movePhoto(id, -1);
     else if (action === "down") movePhoto(id, 1);
     else if (action === "delete") deletePhoto(id);
@@ -1487,6 +1578,15 @@ function bindEvents() {
     card.classList.toggle("has-tag", Boolean(photo.locationTag));
     fillChips(card.querySelector(".chips"), photo);
     markDirty();
+  });
+
+  document.getElementById("measure-root").addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-measure-chip]");
+    if (!chip) return;
+    const input = [...editor.querySelectorAll("[data-bind]")].find((item) => item.dataset.bind === chip.dataset.bindTarget);
+    if (!input) return;
+    input.value = chip.dataset.measureChip;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
   document.getElementById("btn-add-photo").addEventListener("click", () => photoInput.click());

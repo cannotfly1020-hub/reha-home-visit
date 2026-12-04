@@ -165,6 +165,7 @@ export const MEASUREMENT_GROUPS = [
       {
         key: "doorType",
         label: "ドア種別",
+        memoLabel: "ドア",
         placeholder: "引き戸",
         suggestions: ["開き戸", "引き戸", "折れ戸", "自動ドア"],
       },
@@ -173,7 +174,7 @@ export const MEASUREMENT_GROUPS = [
         key: "handrail",
         label: "手すり",
         placeholder: "なし",
-        suggestions: ["なし", "あり", "あり（縦）", "あり（横）", "あり（両側）"],
+        suggestions: ["なし", "片側あり", "両側あり"],
       },
     ],
   },
@@ -187,7 +188,7 @@ export const MEASUREMENT_GROUPS = [
         key: "flooring",
         label: "床材",
         placeholder: "フローリング",
-        suggestions: ["フローリング", "畳", "クッションフロア", "カーペット", "タイル", "Pタイル"],
+        suggestions: ["フローリング", "畳", "クッションフロア"],
       },
     ],
   },
@@ -199,15 +200,17 @@ export const MEASUREMENT_GROUPS = [
       {
         key: "type",
         label: "便器種別",
+        memoLabel: "便器",
         placeholder: "洋式",
-        suggestions: ["洋式", "和式", "洋式（補高便座）"],
+        suggestions: ["洋式", "和式", "簡易洋式"],
       },
       { key: "seatHeight", label: "便座高さ", unit: "cm", placeholder: "42" },
       {
         key: "transfer",
         label: "立ち座り・手すり",
+        memoLabel: "手すり",
         placeholder: "L字手すりあり",
-        suggestions: ["手すりなし", "縦手すりあり", "L字手すりあり", "立ち座り自立", "立ち座りに介助が必要"],
+        suggestions: ["なし", "縦手すりあり", "L字手すりあり", "立ち座り自立", "立ち座りに介助が必要"],
       },
     ],
   },
@@ -234,7 +237,7 @@ export const MEASUREMENT_GROUPS = [
         key: "bedding",
         label: "寝具",
         placeholder: "ベッド",
-        suggestions: ["ベッド", "布団", "介護ベッド", "ベッドと布団"],
+        suggestions: ["介護用ベッド", "一般ベッド", "布団"],
       },
       { key: "height", label: "高さ", unit: "cm", placeholder: "40" },
       { key: "nightRoute", label: "夜間動線", placeholder: "寝室からトイレまで伝い歩き" },
@@ -253,4 +256,79 @@ export function emptyMeasurements() {
 
 export function phrasesFor(tag) {
   return PHRASE_CHIPS[tag] || [];
+}
+
+/** 場所タグから、コメントへ入れる実測メモの参照先。keys を省くとその欄の全項目。 */
+const MEASUREMENT_MEMO_SOURCES = {
+  "玄関・アプローチ": [{ group: "entrance" }],
+  屋外: [{ group: "entrance" }],
+  "廊下・動線": [{ group: "corridor" }],
+  "階段・その他": [{ group: "corridor" }],
+  居室: [{ group: "corridor", keys: ["threshold", "flooring"] }],
+  寝室: [{ group: "bedroom" }],
+  トイレ: [{ group: "toilet" }],
+  浴室: [{ group: "bath" }],
+  脱衣所: [{ group: "bath" }],
+  洗面所: [{ group: "bath" }],
+  "寝室・居室": [{ group: "bedroom" }, { group: "corridor", keys: ["threshold", "flooring"] }],
+  "浴室・脱衣所": [{ group: "bath" }],
+};
+
+function memoText(value) {
+  return String(value || "").trim();
+}
+
+function memoWithUnit(field, value) {
+  if (!field.unit) return value;
+  if (/cm|㎝|ｃｍ/i.test(value)) return value.replace(/\s+/g, "");
+  return `${value}${field.unit}`;
+}
+
+function memoParts(group, values, keys) {
+  const allowed = keys ? new Set(keys) : null;
+  const fields = group.fields.filter((field) => !allowed || allowed.has(field.key));
+  const used = new Set();
+  const parts = [];
+  for (const field of fields) {
+    if (used.has(field.key)) continue;
+    const value = memoText(values[field.key]);
+    if (group.id === "bedroom" && field.key === "bedding") {
+      const height = memoText(values.height);
+      const heightField = group.fields.find((item) => item.key === "height");
+      if (value && height && (!allowed || allowed.has("height"))) {
+        parts.push(`寝具：${value}（高さ${memoWithUnit(heightField, height)}）`);
+        used.add("height");
+        continue;
+      }
+    }
+    if (group.id === "toilet" && field.key === "type") {
+      const seat = memoText(values.seatHeight);
+      const seatField = group.fields.find((item) => item.key === "seatHeight");
+      if (value && seat && (!allowed || allowed.has("seatHeight"))) {
+        parts.push(`便器：${value}（便座高${memoWithUnit(seatField, seat)}）`);
+        used.add("seatHeight");
+        continue;
+      }
+    }
+    if (!value) continue;
+    parts.push(`${field.memoLabel || field.label}：${memoWithUnit(field, value)}`);
+  }
+  return parts;
+}
+
+/** 入力済みの項目だけを繋いだ実測メモ。対応がない、またはすべて空なら空文字。 */
+export function measurementMemo(tag, measurements) {
+  const sources = MEASUREMENT_MEMO_SOURCES[tag];
+  if (!sources) return "";
+  const sourceMeasurements = measurements && typeof measurements === "object" ? measurements : {};
+  const parts = [];
+  for (const source of sources) {
+    const group = MEASUREMENT_GROUPS.find((item) => item.id === source.group);
+    if (!group) continue;
+    const values = sourceMeasurements[source.group] && typeof sourceMeasurements[source.group] === "object"
+      ? sourceMeasurements[source.group]
+      : {};
+    parts.push(...memoParts(group, values, source.keys));
+  }
+  return parts.length ? `【実測・現状】${parts.join("／")}` : "";
 }

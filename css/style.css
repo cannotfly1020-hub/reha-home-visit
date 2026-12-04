@@ -415,7 +415,8 @@ details.section[open] > summary::after {
 }
 
 .block-label,
-.field {
+.field,
+.field label {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -500,6 +501,34 @@ details.section[open] > summary::after {
   padding: 0 6px;
   font-weight: 800;
   color: var(--teal-dark);
+}
+
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.quick-chip {
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.quick-chip[aria-pressed="true"] {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: white;
+}
+
+.apply-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: 4px 0 12px;
+}
+
+.apply-row .btn {
+  max-width: 100%;
 }
 
 .dropzone {

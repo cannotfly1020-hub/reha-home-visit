@@ -29,7 +29,8 @@
           <button type="button" class="btn btn-secondary" data-app="import">JSON復元</button>
           <button type="button" class="btn btn-secondary" data-app="settings">データ管理</button>
           <button type="button" class="btn btn-secondary" data-app="preview" aria-pressed="false">印刷プレビュー</button>
-          <button type="button" class="btn btn-primary" data-app="print">印刷 / PDF</button>
+          <button type="button" class="btn btn-primary" data-app="save-pdf">📄 保存してPDF出力（リハ台帳連携）</button>
+          <button type="button" class="btn btn-secondary" data-app="print">印刷 / PDF</button>
           <p id="save-state" class="save-state" data-state="idle">
             <span class="save-dot" aria-hidden="true"></span>
             <span id="save-text">自動保存 待機</span>
@@ -47,6 +48,10 @@
         <a href="#sec-findings">③ 所見・印刷</a>
       </nav>
       <div id="patient-banner" class="patient-banner" hidden></div>
+      <div id="separate-report" class="separate-report" hidden>
+        <button type="button" class="btn btn-secondary" data-app="new-from-patient">この患者情報で別データとして新規作成</button>
+        <p class="hint">住宅改修後など、同じ患者の調査を別の報告書として残すときに使います。</p>
+      </div>
 
       <details id="sec-basic" class="section" open>
         <summary>
@@ -55,7 +60,7 @@
         </summary>
         <div class="section-body">
           <p class="section-lead">
-            調査日は今日が入ります。患者管理システムから開いたときは、氏名などの基本情報が自動で入ります。
+            調査日は今日が入ります。業務管理アプリから開いたときは、同じ患者の保存済み報告書があればそれを開き、なければ新しい報告書を作ります。
           </p>
           <div class="form-grid">
             <label class="field">
@@ -173,7 +178,8 @@
             </label>
             <div class="end-actions">
               <button type="button" class="btn btn-secondary" data-app="preview" aria-pressed="false">印刷プレビュー</button>
-              <button type="button" class="btn btn-primary" data-app="print">印刷 / PDF</button>
+              <button type="button" class="btn btn-primary" data-app="save-pdf">📄 保存してPDF出力（リハ台帳連携）</button>
+              <button type="button" class="btn btn-secondary" data-app="print">印刷 / PDF</button>
             </div>
           </div>
         </div>
@@ -232,7 +238,7 @@
           <section>
             <h3>業務管理アプリ連携</h3>
             <p class="hint">
-              業務管理アプリから次のアドレスで起動すると、患者情報を入れた新しい報告書が開きます。同じ内容で続けて開いたときは、直前の報告書をそのまま残します。
+              業務管理アプリから次のアドレスで起動すると、同じ患者ID（IDが空のときは氏名）の保存済み報告書を開きます。まだ無いときだけ、新しい報告書を作ります。別の調査として残すときは「この患者情報で別データとして新規作成」を使います。
             </p>
             <p class="protocol-url">
               reha-home-visit://open?patientId=SAMPLE-001&amp;patientName=山田%20太郎&amp;patientKana=ヤマダ%20タロウ&amp;diseaseName=右大腿骨頸部骨折%20術後&amp;careType=要介護2&amp;admissionDate=2026-09-01&amp;therapistName=佐藤%20花子&amp;therapistRole=理学療法士
@@ -247,7 +253,7 @@
               <li>therapistName 担当者名</li>
               <li>therapistRole 職種（理学療法士 / 作業療法士）</li>
             </ul>
-            <button type="button" class="btn btn-primary" data-app="protocol-sample">連携テスト（サンプル患者データで新規作成を試す）</button>
+            <button type="button" class="btn btn-primary" data-app="protocol-sample">連携テスト（サンプル患者データで開いてみる）</button>
           </section>
         </div>
       </div>

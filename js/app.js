@@ -3,6 +3,7 @@ import { compressImageFiles } from "./image-processor.js";
 import { createCanvasMarker } from "./canvas-marker.js";
 import { createCropper } from "./cropper.js";
 import { normalizePhoto } from "./photo-model.js";
+import { fillBlankIdentity, matchPatientReports } from "./report-link.js";
 import {
   CARE_LEVELS,
   CLINIC,
@@ -431,7 +432,15 @@ function applyReport(next, { persisted }) {
   if (document.body.classList.contains("print-preview")) renderPrint();
   else schedulePreviewRefresh();
   hintExistingPatient(report.patientId.trim());
+  syncSeparateButton();
   window.scrollTo(0, 0);
+}
+
+function syncSeparateButton() {
+  const box = document.getElementById("separate-report");
+  if (!box) return;
+  const ready = Boolean(report && (report.patientId.trim() || report.patientName.trim()));
+  box.hidden = !ready;
 }
 
 function markDirty() {
@@ -656,6 +665,7 @@ function assignFromControl(control) {
   if (path === "therapistRole") writeLocal(LS_ROLE, nextValue);
   if (path === "patientName") updateHeading();
   if (path === "patientId") scheduleHint();
+  if (path === "patientId" || path === "patientName") syncSeparateButton();
   markDirty();
 }
 
@@ -1527,6 +1537,40 @@ async function decodePrintImages() {
   );
 }
 
+async function saveLedgerPdf() {
+  if (!report) return;
+  if (!report.patientId.trim() && !report.patientName.trim()) {
+    toast("患者IDか氏名を入れてからPDFを出力してください。", "error");
+    return;
+  }
+  const ok = await flushSave();
+  if (ok === false) return;
+  if (!currentPersisted) {
+    markDirty();
+    const saved = await flushSave();
+    if (saved === false) return;
+  }
+  renderPrint();
+  await decodePrintImages();
+  if (!window.electronAPI || typeof window.electronAPI.saveLedgerPdf !== "function") {
+    toast("報告書は保存しました。フォルダへのPDF出力はインストールしたアプリで行えます。");
+    return;
+  }
+  try {
+    const result = await window.electronAPI.saveLedgerPdf({
+      patientId: report.patientId,
+      patientName: report.patientName,
+    });
+    if (!result || result.ok !== true) {
+      toast((result && result.message) || "PDFを出力できませんでした。", "error");
+      return;
+    }
+    toast("保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）");
+  } catch {
+    toast("PDFを出力できませんでした。", "error");
+  }
+}
+
 async function doPrint() {
   renderPrint();
   await decodePrintImages();
@@ -1564,6 +1608,8 @@ function bindEvents() {
       else if (action === "import") importInput.click();
       else if (action === "preview") setPreviewMode(!document.body.classList.contains("print-preview"));
       else if (action === "print") doPrint();
+      else if (action === "save-pdf") saveLedgerPdf();
+      else if (action === "new-from-patient") createSeparateFromPatient();
       else if (action === "apply-measures") applyMeasuresToAll();
       else if (action === "pick-backup") chooseBackupFolder();
       else if (action === "clear-backup") clearBackupFolder();
@@ -1804,12 +1850,55 @@ function queryKey(query) {
   return JSON.stringify(LAUNCH_KEYS.map((key) => (query && query[key]) || ""));
 }
 
+function sameLaunchPatient(current, query) {
+  if (!current || !query) return false;
+  const patientId = (query.patientId || "").trim();
+  if (patientId) return current.patientId.trim() === patientId;
+  const patientName = (query.patientName || "").trim();
+  if (patientName) return current.patientName.trim() === patientName;
+  return false;
+}
+
+async function findLinkedReport(query) {
+  const patientId = (query.patientId || "").trim();
+  const patientName = (query.patientName || "").trim();
+  if (!patientId && !patientName) return null;
+  let rows = [];
+  if (patientId) {
+    rows = await db.getReportsByPatientId(patientId);
+    if (!rows.length) rows = await db.getAllReports();
+  } else {
+    rows = await db.getAllReports();
+  }
+  return matchPatientReports(rows, query);
+}
+
 async function openLinkedReport(query) {
   if (!query) return;
   const key = queryKey(query);
-  if (key === lastLaunchKey) return;
+  if (report && sameLaunchPatient(report, query) && key === lastLaunchKey) return;
   const ok = await flushSave();
   if (ok === false) return;
+  let existing = null;
+  try {
+    existing = await findLinkedReport(query);
+  } catch {
+    existing = null;
+  }
+  if (existing) {
+    const next = normalizeReport(existing);
+    const filled = fillBlankIdentity(next, query);
+    applyReport(next, { persisted: !filled });
+    renderPrint();
+    if (filled) {
+      markDirty();
+      toast("保存済みの報告書を開き、空欄を補いました。");
+    } else {
+      toast("保存済みの報告書を開きました。");
+    }
+    lastLaunchKey = key;
+    return;
+  }
   lastLaunchKey = key;
   const next = createNewReport();
   const linked = applyQuery(next, query);
@@ -1819,6 +1908,29 @@ async function openLinkedReport(query) {
     markDirty();
     toast("連携された患者情報を入力しました。");
   }
+}
+
+async function createSeparateFromPatient() {
+  if (!report || (!report.patientId.trim() && !report.patientName.trim())) return;
+  const identity = {
+    patientId: report.patientId.trim(),
+    patientName: report.patientName.trim(),
+    patientKana: report.patientKana.trim(),
+    diseaseName: report.diseaseName.trim(),
+    careType: report.careLevel === "その他" ? report.careLevelNote.trim() || "その他" : report.careLevel,
+    admissionDate: report.admissionDate,
+    therapistName: report.therapistName.trim(),
+    therapistRole: report.therapistRole,
+  };
+  const ok = await flushSave();
+  if (ok === false) return;
+  lastLaunchKey = "";
+  const next = createNewReport();
+  applyQuery(next, identity);
+  applyReport(next, { persisted: false });
+  renderPrint();
+  markDirty();
+  toast("同じ患者情報で、別の報告書を作成しました。");
 }
 
 function queueLinkedReport(query) {
@@ -1868,18 +1980,18 @@ async function init() {
   renderBackupSettings();
   bindEvents();
   const query = await readLaunchQuery();
-  const next = createNewReport();
-  const linked = applyQuery(next, query);
   if (readQuery()) {
     const url = new URL(window.location.href);
     url.search = "";
     history.replaceState(null, "", `${url.pathname}${url.hash}`);
   }
-  applyReport(next, { persisted: false });
-  renderPrint();
   try {
     await db.openDB();
   } catch {
+    const next = createNewReport();
+    applyQuery(next, query);
+    applyReport(next, { persisted: false });
+    renderPrint();
     finishLaunch(query);
     toast("この環境では報告書を保存できません。印刷はできます。", "error");
     const boot = document.getElementById("boot-error");
@@ -1887,11 +1999,12 @@ async function init() {
     boot.textContent = "保存機能を使えない環境です。アプリを開き直すか、Chrome または Edge で開いてください。";
     return;
   }
-  finishLaunch(query);
-  if (linked) {
-    markDirty();
-    toast("連携された患者情報を入力しました。");
+  if (query) await openLinkedReport(query);
+  else {
+    applyReport(createNewReport(), { persisted: false });
+    renderPrint();
   }
+  finishLaunch(query);
 }
 
 init().catch((error) => {

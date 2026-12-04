@@ -182,3 +182,50 @@ test("Electronの識別子と利用者ごとのインストール設定を維持
   assert.match(read("main.js"), /reha-home-visit-backup-latest\.json/);
   assert.match(read("main.js"), /reha-home-visit-backup-/);
 });
+
+test("同じ患者の既存報告書を優先し、PDF名は患者ごとに1つ", async () => {
+  const { fillBlankIdentity, ledgerPdfFilename, matchPatientReports } = await load("js/report-link.js");
+  const older = { id: "old", patientId: "P-1", patientName: "山田 太郎", updatedAt: 10, diseaseName: "既存の疾患" };
+  const newer = { id: "new", patientId: "P-1", patientName: "山田 太郎", updatedAt: 20, diseaseName: "" };
+  const other = { id: "other", patientId: "P-2", patientName: "佐藤", updatedAt: 99 };
+  assert.equal(matchPatientReports([older, newer, other], { patientId: "P-1", patientName: "別人" }).id, "new");
+  assert.equal(matchPatientReports([older, other], { patientId: "", patientName: "佐藤" }).id, "other");
+  assert.equal(matchPatientReports([older], { patientId: "P-9", patientName: "山田 太郎" }), null);
+  assert.equal(matchPatientReports([{ patientId: " P-1 ", updatedAt: 1 }], { patientId: "P-1" }).patientId, " P-1 ");
+
+  const filled = { patientId: "P-1", patientName: "山田 太郎", patientKana: "", diseaseName: "既存の疾患", careLevel: "", careLevelNote: "", admissionDate: "", therapistName: "担当", therapistRole: "理学療法士" };
+  assert.equal(
+    fillBlankIdentity(filled, {
+      patientId: "P-1",
+      patientName: "上書きしない",
+      patientKana: "ヤマダ",
+      diseaseName: "新しい疾患",
+      careType: "要介護2",
+      admissionDate: "2026-09-01",
+      therapistName: "別人",
+    }),
+    true,
+  );
+  assert.equal(filled.patientName, "山田 太郎");
+  assert.equal(filled.diseaseName, "既存の疾患");
+  assert.equal(filled.patientKana, "ヤマダ");
+  assert.equal(filled.careLevel, "要介護2");
+  assert.equal(filled.admissionDate, "2026-09-01");
+  assert.equal(filled.therapistName, "担当");
+  assert.equal(fillBlankIdentity(filled, { patientName: "上書きしない", careType: "要介護3" }), false);
+
+  assert.equal(ledgerPdfFilename("P/1:2", '山田*太郎'), "P12_山田太郎_家屋調査報告書.pdf");
+  assert.equal(ledgerPdfFilename("", "佐藤"), "佐藤_家屋調査報告書.pdf");
+  assert.equal(ledgerPdfFilename("", ""), "氏名未入力_家屋調査報告書.pdf");
+
+  const html = read("index.html");
+  const main = read("main.js");
+  assert.match(html, /この患者情報で別データとして新規作成/);
+  assert.match(html, /保存してPDF出力（リハ台帳連携）/);
+  assert.match(read("js/app.js"), /保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）/);
+  assert.match(read("js/app.js"), /matchPatientReports/);
+  assert.match(main, /printToPDF/);
+  assert.match(main, /RehaHomeVisitReports/);
+  assert.match(main, /mkdirSync\(dir,\s*\{\s*recursive:\s*true\s*\}\)/);
+  assert.match(read("preload.js"), /saveLedgerPdf/);
+});

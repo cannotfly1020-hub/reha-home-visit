@@ -357,6 +357,29 @@ ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
   }
 });
 
+ipcMain.handle("save-ledger-pdf", async (event, meta) => {
+  try {
+    const patientId = meta && typeof meta.patientId === "string" ? meta.patientId : "";
+    const patientName = meta && typeof meta.patientName === "string" ? meta.patientName : "";
+    const { ledgerPdfFilename } = await import("./js/report-link.js");
+    const filename = ledgerPdfFilename(patientId, patientName);
+    const dir = path.join(app.getPath("documents"), "RehaHomeVisitReports");
+    fs.mkdirSync(dir, { recursive: true });
+    const filePath = fileInsideFolder(dir, filename);
+    if (!filePath) return { ok: false, message: "PDFのファイル名を確認してください。" };
+    const pdf = await event.sender.printToPDF({
+      pageSize: "A4",
+      printBackground: true,
+      preferCSSPageSize: true,
+      landscape: false,
+    });
+    await fs.promises.writeFile(filePath, pdf);
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "PDFを出力できませんでした。" };
+  }
+});
+
 ipcMain.handle("get-initial-patient-data", () => initialPatientData);
 ipcMain.handle("print-report", async (event) => {
   try {

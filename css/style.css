@@ -162,10 +162,9 @@ button,
 
 .header-actions {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  overflow-x: auto;
 }
 
 .header-actions .btn,
@@ -309,6 +308,18 @@ button:disabled {
 
 .step-nav a:hover {
   background: var(--teal-soft);
+}
+
+.separate-report {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 14px;
+}
+
+.separate-report[hidden] {
+  display: none;
 }
 
 .patient-banner {

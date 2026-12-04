@@ -1,6 +1,7 @@
 "use strict";
 
-const { app, BrowserWindow, Menu, ipcMain } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
+const fs = require("fs");
 const path = require("path");
 
 const PROTOCOL = "reha-home-visit";
@@ -282,6 +283,79 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, "index.html"));
 }
+
+function fileInsideFolder(folder, filename) {
+  const root = path.resolve(folder);
+  const target = path.resolve(root, filename);
+  const relative = path.relative(root, target);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return "";
+  return target;
+}
+
+function localDayStamp(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+async function writeBackupFile(filePath, payload) {
+  const temporary = `${filePath}.writing`;
+  await fs.promises.writeFile(temporary, payload, "utf8");
+  try {
+    await fs.promises.rename(temporary, filePath);
+  } catch (error) {
+    const code = error && error.code;
+    if (code !== "EEXIST" && code !== "EPERM") throw error;
+    await fs.promises.rm(filePath, { force: true });
+    await fs.promises.rename(temporary, filePath);
+  }
+}
+
+ipcMain.handle("select-backup-folder", async () => {
+  try {
+    const parent = BrowserWindow.getFocusedWindow() || mainWindow;
+    const options = {
+      title: "自動バックアップ先のフォルダ",
+      buttonLabel: "このフォルダに保存",
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths || !result.filePaths[0]) {
+      return { canceled: true, path: "" };
+    }
+    return { canceled: false, path: result.filePaths[0] };
+  } catch {
+    return { canceled: true, path: "", message: "フォルダを選べませんでした。" };
+  }
+});
+
+ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
+  const target = typeof folder === "string" ? folder.trim() : "";
+  if (!target) return { ok: false, message: "バックアップ先のフォルダが設定されていません。" };
+  if (typeof payload !== "string" || !payload) return { ok: false, message: "バックアップするデータがありません。" };
+  if (payload.length > 150 * 1024 * 1024) return { ok: false, message: "データが大きすぎてバックアップできませんでした。" };
+  try {
+    const data = JSON.parse(payload);
+    if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.reports)) {
+      return { ok: false, message: "バックアップデータの形式を確認してください。" };
+    }
+  } catch {
+    return { ok: false, message: "バックアップデータの形式を確認してください。" };
+  }
+  try {
+    const stat = await fs.promises.stat(target);
+    if (!stat.isDirectory()) return { ok: false, message: "バックアップ先がフォルダではありません。" };
+    await fs.promises.access(target, fs.constants.W_OK);
+    const latest = fileInsideFolder(target, "reha-home-visit-backup-latest.json");
+    const daily = fileInsideFolder(target, `reha-home-visit-backup-${localDayStamp()}.json`);
+    if (!latest || !daily) return { ok: false, message: "バックアップ先を確認してください。" };
+    await writeBackupFile(latest, payload);
+    await writeBackupFile(daily, payload);
+    return { ok: true, at: new Date().toISOString() };
+  } catch {
+    return { ok: false, message: "バックアップ先に書き込めませんでした。フォルダの場所と権限を確認してください。" };
+  }
+});
 
 ipcMain.handle("get-initial-patient-data", () => initialPatientData);
 ipcMain.handle("print-report", async (event) => {

@@ -762,11 +762,69 @@ details.section[open] > summary::after {
   overflow: auto;
 }
 
-.list-panel {
+.list-panel,
+.settings-panel {
   width: min(760px, calc(100vw - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 16px 18px;
+  overflow: auto;
+}
+
+.settings-body h3 {
+  margin: 16px 0 8px;
+  font-size: 15px;
+}
+
+.settings-body section + section {
+  border-top: 1px solid var(--line);
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-line,
+.settings-status {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+#backup-status[data-state="error"] {
+  color: #9f1239;
+  font-weight: 800;
+}
+
+#backup-status[data-state="saved"] {
+  color: #0f766e;
+  font-weight: 800;
+}
+
+.protocol-url {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: #f3f7f8;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-all;
+}
+
+.protocol-keys {
+  margin: 0 0 12px;
+  padding-left: 1.2em;
+  color: #33515a;
+  font-size: 13px;
 }
 
 .marker-panel,

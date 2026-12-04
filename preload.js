@@ -16,4 +16,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   printReport() {
     return ipcRenderer.invoke("print-report");
   },
+  selectBackupFolder() {
+    return ipcRenderer.invoke("select-backup-folder");
+  },
+  saveAutoBackup(folder, payload) {
+    return ipcRenderer.invoke("save-auto-backup", folder, payload);
+  },
 });

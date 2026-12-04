@@ -2,10 +2,10 @@ import * as db from "./db.js";
 import { compressImageFiles } from "./image-processor.js";
 import { createCanvasMarker } from "./canvas-marker.js";
 import { createCropper } from "./cropper.js";
+import { normalizePhoto } from "./photo-model.js";
 import {
   CARE_LEVELS,
   CLINIC,
-  LEGACY_LOCATION_TAGS,
   LOCATION_TAGS,
   MEASUREMENT_GROUPS,
   PARTICIPANTS,
@@ -17,7 +17,10 @@ import {
 
 const LS_ROLE = "reha-home-visit:therapistRole";
 const LS_NAME = "reha-home-visit:therapistName";
+const LS_BACKUP_FOLDER = "reha-home-visit:backupFolder";
+const LS_BACKUP_AT = "reha-home-visit:backupAt";
 const AUTOSAVE_MS = 500;
+const BACKUP_DEBOUNCE_MS = 3000;
 
 const editor = document.getElementById("editor");
 const photoList = document.getElementById("photo-list");
@@ -26,6 +29,7 @@ const dropzone = document.getElementById("dropzone");
 const photoInput = document.getElementById("photo-input");
 const subPhotoInput = document.getElementById("sub-photo-input");
 const listModal = document.getElementById("list-modal");
+const settingsModal = document.getElementById("settings-modal");
 const markerModal = document.getElementById("marker-modal");
 const cropModal = document.getElementById("crop-modal");
 const printRoot = document.getElementById("print-root");
@@ -146,6 +150,14 @@ function readStoredName() {
   }
 }
 
+function readLocal(key) {
+  try {
+    return localStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
+
 function writeLocal(key, value) {
   try {
     localStorage.setItem(key, value);
@@ -154,110 +166,12 @@ function writeLocal(key, value) {
   }
 }
 
-function num(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.round(n * 10) / 10 : null;
-}
-
-function sanitizeColor(value) {
-  return /^#[0-9a-fA-F]{6}$/.test(value || "") ? value : "#e11d48";
-}
-
-function sanitizeWidth(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 16;
-  return Math.max(1, Math.min(64, Math.round(n)));
-}
-
-function sanitizeAnnotation(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const tool = raw.tool;
-  if (!["line", "arrow", "circle", "freehand"].includes(tool)) return null;
-  const color = sanitizeColor(raw.color);
-  const width = sanitizeWidth(raw.width);
-  if (tool === "freehand") {
-    const points = Array.isArray(raw.points)
-      ? raw.points
-          .map((point) => {
-            const x = num(point?.x);
-            const y = num(point?.y);
-            return x == null || y == null ? null : { x, y };
-          })
-          .filter(Boolean)
-          .slice(0, 5000)
-      : [];
-    if (points.length < 2) return null;
-    return { tool, color, width, points };
+function removeLocal(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* プライベートモードなどでは記憶しない */
   }
-  if (tool === "circle") {
-    const x = num(raw.x);
-    const y = num(raw.y);
-    const rx = num(raw.rx);
-    const ry = num(raw.ry);
-    if ([x, y, rx, ry].some((value) => value == null)) return null;
-    return { tool, color, width, x, y, rx, ry };
-  }
-  const x1 = num(raw.x1);
-  const y1 = num(raw.y1);
-  const x2 = num(raw.x2);
-  const y2 = num(raw.y2);
-  if ([x1, y1, x2, y2].some((value) => value == null)) return null;
-  return { tool, color, width, x1, y1, x2, y2 };
-}
-
-function acceptedLocationTag(value) {
-  if (typeof value !== "string") return "";
-  const tag = value.trim();
-  if (LOCATION_TAGS.includes(tag) || LEGACY_LOCATION_TAGS.includes(tag)) return tag;
-  return "";
-}
-
-function imageUrl(value) {
-  return typeof value === "string" && value.startsWith("data:image/") ? value : "";
-}
-
-function sanitizeAnnotations(list) {
-  const annotations = [];
-  if (!Array.isArray(list)) return annotations;
-  for (const item of list) {
-    const clean = sanitizeAnnotation(item);
-    if (clean) annotations.push(clean);
-  }
-  return annotations;
-}
-
-function sanitizeCrop(crop) {
-  if (!crop || typeof crop !== "object") return null;
-  const ratio = crop.ratio === "1:1" || crop.ratio === "free" || crop.ratio === "4:3" ? crop.ratio : "4:3";
-  const zoom = Number(crop.zoom);
-  const sx = Number(crop.sx);
-  const sy = Number(crop.sy);
-  const sw = Number(crop.sw);
-  const sh = Number(crop.sh);
-  if (![zoom, sx, sy, sw, sh].every((value) => Number.isFinite(value))) return null;
-  if (sw < 8 || sh < 8 || sx < -1 || sy < -1) return null;
-  return {
-    ratio,
-    zoom: Math.min(3, Math.max(1, Math.round(zoom * 100) / 100)),
-    sx: Math.round(sx * 10) / 10,
-    sy: Math.round(sy * 10) / 10,
-    sw: Math.round(sw * 10) / 10,
-    sh: Math.round(sh * 10) / 10,
-  };
-}
-
-function normalizeSlot(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const rawImage = imageUrl(raw.rawImage) || imageUrl(raw.originalImage);
-  const originalImage = imageUrl(raw.originalImage) || rawImage;
-  if (!rawImage || !originalImage) return null;
-  return {
-    rawImage,
-    originalImage,
-    annotatedImage: imageUrl(raw.annotatedImage),
-    annotations: sanitizeAnnotations(raw.annotations),
-    crop: sanitizeCrop(raw.crop),
-  };
 }
 
 function slotFromImage(dataUrl) {
@@ -299,19 +213,6 @@ function sameCrop(left, right) {
     Math.abs(left.sw - right.sw) < 2 &&
     Math.abs(left.sh - right.sh) < 2
   );
-}
-
-function normalizePhoto(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const main = normalizeSlot(raw.main) || normalizeSlot(raw);
-  if (!main) return null;
-  return {
-    id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : createId(),
-    locationTag: acceptedLocationTag(raw.locationTag),
-    comment: str(raw.comment),
-    main,
-    sub: normalizeSlot(raw.sub),
-  };
 }
 
 function normalizeReport(raw) {
@@ -437,7 +338,7 @@ function updateHeading() {
 }
 
 function syncModalLock() {
-  const anyOpen = !listModal.hidden || !markerModal.hidden || !cropModal.hidden;
+  const anyOpen = !listModal.hidden || !settingsModal.hidden || !markerModal.hidden || !cropModal.hidden;
   document.body.classList.toggle("modal-open", anyOpen);
 }
 
@@ -576,6 +477,7 @@ async function saveNow() {
   setSaveState("saving", "自動保存 保存中…");
   try {
     await db.putReport(copy);
+    scheduleAutoBackup();
   } catch (error) {
     console.error(error && error.name ? error.name : "save failed");
     if (report && report.id === savingId) setSaveState("error", "自動保存に失敗");
@@ -592,6 +494,148 @@ async function saveNow() {
   }
   hintExistingPatient(report.patientId.trim());
   return true;
+}
+
+function canAutoBackup() {
+  return Boolean(
+    window.electronAPI &&
+      typeof window.electronAPI.selectBackupFolder === "function" &&
+      typeof window.electronAPI.saveAutoBackup === "function",
+  );
+}
+
+let backupTimer = 0;
+let backupRunning = false;
+let backupAgain = false;
+
+function setBackupStatus(state, text) {
+  const status = document.getElementById("backup-status");
+  if (!status) return;
+  status.dataset.state = state;
+  status.textContent = text;
+}
+
+function renderBackupSettings() {
+  const desktop = canAutoBackup();
+  const note = document.getElementById("backup-browser-note");
+  const panel = document.getElementById("backup-desktop");
+  if (note) note.hidden = desktop;
+  if (panel) panel.hidden = !desktop;
+  const folder = readLocal(LS_BACKUP_FOLDER);
+  const pathEl = document.getElementById("backup-path");
+  const timeEl = document.getElementById("backup-time");
+  if (pathEl) pathEl.textContent = folder || "未設定";
+  const at = readLocal(LS_BACKUP_AT);
+  if (timeEl) timeEl.textContent = at ? formatDateTime(Date.parse(at)) : "まだありません";
+  const clearButton = document.getElementById("backup-clear");
+  if (clearButton) clearButton.hidden = !folder;
+}
+
+function scheduleAutoBackup() {
+  if (!canAutoBackup() || !readLocal(LS_BACKUP_FOLDER)) return;
+  if (backupTimer) clearTimeout(backupTimer);
+  backupTimer = setTimeout(() => {
+    backupTimer = 0;
+    runAutoBackup();
+  }, BACKUP_DEBOUNCE_MS);
+}
+
+async function runAutoBackup() {
+  if (!canAutoBackup()) return;
+  const folder = readLocal(LS_BACKUP_FOLDER);
+  if (!folder) return;
+  if (backupRunning) {
+    backupAgain = true;
+    return;
+  }
+  backupRunning = true;
+  setBackupStatus("saving", "バックアップ中…");
+  try {
+    const all = await db.getAllReports();
+    const payload = JSON.stringify({
+      app: "reha-home-visit",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      reports: all,
+    });
+    const result = await window.electronAPI.saveAutoBackup(folder, payload);
+    if (!result || result.ok !== true) {
+      setBackupStatus("error", (result && result.message) || "バックアップ先に書き込めませんでした。");
+      return;
+    }
+    const at = result.at || new Date().toISOString();
+    writeLocal(LS_BACKUP_AT, at);
+    const timeEl = document.getElementById("backup-time");
+    if (timeEl) timeEl.textContent = formatDateTime(Date.parse(at));
+    setBackupStatus("saved", "バックアップしました");
+  } catch {
+    setBackupStatus("error", "バックアップ先に書き込めませんでした。");
+  } finally {
+    backupRunning = false;
+    if (backupAgain) {
+      backupAgain = false;
+      scheduleAutoBackup();
+    }
+  }
+}
+
+async function chooseBackupFolder() {
+  if (!canAutoBackup()) return;
+  let result;
+  try {
+    result = await window.electronAPI.selectBackupFolder();
+  } catch {
+    setBackupStatus("error", "フォルダを選べませんでした。");
+    return;
+  }
+  if (!result || result.canceled || !result.path) return;
+  writeLocal(LS_BACKUP_FOLDER, result.path);
+  renderBackupSettings();
+  setBackupStatus("saving", "最初のバックアップを書き出しています…");
+  runAutoBackup();
+}
+
+function clearBackupFolder() {
+  if (backupTimer) {
+    clearTimeout(backupTimer);
+    backupTimer = 0;
+  }
+  removeLocal(LS_BACKUP_FOLDER);
+  renderBackupSettings();
+  setBackupStatus("idle", "自動バックアップは停止しています");
+}
+
+function openSettings() {
+  renderBackupSettings();
+  if (!document.getElementById("backup-status").textContent) {
+    setBackupStatus("idle", readLocal(LS_BACKUP_FOLDER) ? "保存のたびにこのフォルダへ控えを書きます" : "フォルダを選ぶと、保存のたびに控えを書きます");
+  }
+  settingsModal.hidden = false;
+  syncModalLock();
+  const closeButton = settingsModal.querySelector(".modal-head [data-settings-close]");
+  if (closeButton) closeButton.focus();
+}
+
+function closeSettings() {
+  settingsModal.hidden = true;
+  syncModalLock();
+}
+
+const SAMPLE_PATIENT = {
+  patientId: "SAMPLE-001",
+  patientName: "山田 太郎",
+  patientKana: "ヤマダ タロウ",
+  diseaseName: "右大腿骨頸部骨折 術後",
+  careType: "要介護2",
+  admissionDate: "2026-09-01",
+  therapistName: "佐藤 花子",
+  therapistRole: "理学療法士",
+};
+
+async function runProtocolSample() {
+  closeSettings();
+  lastLaunchKey = "";
+  await openLinkedReport(SAMPLE_PATIENT);
 }
 
 function schedulePreviewRefresh() {
@@ -1515,15 +1559,20 @@ function bindEvents() {
       const action = appButton.dataset.app;
       if (action === "new") createAndSwitch();
       else if (action === "list") openList();
+      else if (action === "settings") openSettings();
       else if (action === "export") exportBackup();
       else if (action === "import") importInput.click();
       else if (action === "preview") setPreviewMode(!document.body.classList.contains("print-preview"));
       else if (action === "print") doPrint();
       else if (action === "apply-measures") applyMeasuresToAll();
+      else if (action === "pick-backup") chooseBackupFolder();
+      else if (action === "clear-backup") clearBackupFolder();
+      else if (action === "protocol-sample") runProtocolSample();
       return;
     }
     if (event.target.closest("#btn-banner-list")) openList(report.patientId.trim());
     if (event.target.closest("[data-list-close]")) closeList();
+    if (event.target.closest("[data-settings-close]")) closeSettings();
   });
 
   editor.addEventListener("input", (event) => {
@@ -1676,6 +1725,10 @@ function bindEvents() {
         marker.requestClose();
         return;
       }
+      if (!settingsModal.hidden) {
+        closeSettings();
+        return;
+      }
       if (!listModal.hidden) closeList();
     }
   });
@@ -1812,6 +1865,7 @@ function finishLaunch(query) {
 async function init() {
   buildChoices();
   buildMeasureFields();
+  renderBackupSettings();
   bindEvents();
   const query = await readLaunchQuery();
   const next = createNewReport();

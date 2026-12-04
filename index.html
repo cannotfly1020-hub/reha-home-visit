@@ -27,6 +27,7 @@
           <button type="button" class="btn btn-secondary" data-app="list">保存済み一覧</button>
           <button type="button" class="btn btn-secondary" data-app="export">JSON出力</button>
           <button type="button" class="btn btn-secondary" data-app="import">JSON復元</button>
+          <button type="button" class="btn btn-secondary" data-app="settings">データ管理</button>
           <button type="button" class="btn btn-secondary" data-app="preview" aria-pressed="false">印刷プレビュー</button>
           <button type="button" class="btn btn-primary" data-app="print">印刷 / PDF</button>
           <p id="save-state" class="save-state" data-state="idle">
@@ -182,7 +183,7 @@
     <footer class="screen-footer">
       <p>伊藤内科医院 リハビリテーション部</p>
       <p>
-        報告書はこの端末の中に保存されます。共用のパソコンでは JSON出力でバックアップし、取り扱いに注意してください。
+        報告書はこの端末の中に保存されます。インストールしたアプリでは「データ管理」から別フォルダへ自動バックアップできます。共用のパソコンでは取り扱いに注意してください。
       </p>
     </footer>
 
@@ -202,6 +203,53 @@
           <p id="list-count" class="hint" aria-live="polite"></p>
         </div>
         <div id="list-body" class="list-body"></div>
+      </div>
+    </div>
+
+    <div id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-backdrop" data-settings-close></div>
+      <div class="modal-panel settings-panel">
+        <div class="modal-head">
+          <h2 id="settings-title">データ管理 / 設定</h2>
+          <button type="button" class="btn btn-secondary" data-settings-close>閉じる</button>
+        </div>
+        <div class="settings-body">
+          <section>
+            <h3>自動バックアップ</h3>
+            <p id="backup-browser-note" class="hint">
+              ブラウザで開いているときは、フォルダへの自動バックアップは使えません。インストールしたアプリで「データ管理」を開くか、JSON出力で控えを保存してください。
+            </p>
+            <div id="backup-desktop" hidden>
+              <div class="settings-actions">
+                <button type="button" class="btn btn-secondary" data-app="pick-backup">📂 自動バックアップ先フォルダを設定</button>
+                <button type="button" class="btn btn-secondary" id="backup-clear" data-app="clear-backup" hidden>設定を解除</button>
+              </div>
+              <p class="settings-line">保存先：<span id="backup-path">未設定</span></p>
+              <p class="settings-line">最終バックアップ：<span id="backup-time">まだありません</span></p>
+              <p id="backup-status" class="settings-status" data-state="idle">フォルダを選ぶと、保存のたびに控えを書きます</p>
+            </div>
+          </section>
+          <section>
+            <h3>業務管理アプリ連携</h3>
+            <p class="hint">
+              業務管理アプリから次のアドレスで起動すると、患者情報を入れた新しい報告書が開きます。同じ内容で続けて開いたときは、直前の報告書をそのまま残します。
+            </p>
+            <p class="protocol-url">
+              reha-home-visit://open?patientId=SAMPLE-001&amp;patientName=山田%20太郎&amp;patientKana=ヤマダ%20タロウ&amp;diseaseName=右大腿骨頸部骨折%20術後&amp;careType=要介護2&amp;admissionDate=2026-09-01&amp;therapistName=佐藤%20花子&amp;therapistRole=理学療法士
+            </p>
+            <ul class="protocol-keys">
+              <li>patientId 患者ID</li>
+              <li>patientName 患者氏名</li>
+              <li>patientKana フリガナ</li>
+              <li>diseaseName 疾患名</li>
+              <li>careType 介護度</li>
+              <li>admissionDate 入院日（YYYY-MM-DD）</li>
+              <li>therapistName 担当者名</li>
+              <li>therapistRole 職種（理学療法士 / 作業療法士）</li>
+            </ul>
+            <button type="button" class="btn btn-primary" data-app="protocol-sample">連携テスト（サンプル患者データで新規作成を試す）</button>
+          </section>
+        </div>
       </div>
     </div>
 

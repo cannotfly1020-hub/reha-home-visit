@@ -134,13 +134,14 @@
         </summary>
         <div class="section-body">
           <p class="section-lead">
-            写真をまとめて入れるとカードになります。場所を選び、定型文を押すとコメントに追記されます。
+            写真をまとめて入れるとカードになります。場所を選び、定型文を押すとコメントに追記されます。全体写真の横に、段差や手すりの拡大写真を並べられます。
           </p>
           <div id="dropzone" class="dropzone" tabindex="0" role="region" aria-label="写真の追加">
             <p class="drop-title">写真をここにまとめてドロップ</p>
             <p class="drop-status">長辺1200pxのJPEGに自動圧縮します</p>
             <button type="button" class="btn btn-secondary" id="btn-add-photo">ファイルを選択</button>
             <input id="photo-input" type="file" accept="image/*" multiple hidden />
+            <input id="sub-photo-input" type="file" accept="image/*" hidden />
           </div>
           <p id="photo-empty" class="empty-photos">まだ写真がありません。上の枠にまとめてドロップできます。</p>
           <div id="photo-list" class="photo-list"></div>
@@ -236,6 +237,38 @@
         <div class="modal-foot">
           <p id="marker-status" class="marker-status"></p>
           <button type="button" class="btn btn-primary" data-marker-action="save">保存して反映</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="crop-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="crop-title">
+      <div class="modal-backdrop" data-crop-action="close"></div>
+      <div class="modal-panel crop-panel">
+        <div class="modal-head">
+          <h2 id="crop-title">拡大・トリミング</h2>
+          <button type="button" class="btn btn-secondary" data-crop-action="close">閉じる</button>
+        </div>
+        <div class="crop-toolbar">
+          <div class="tool-group" role="radiogroup" aria-label="切り抜き比率">
+            <button type="button" data-crop-ratio="4:3" aria-pressed="true">4:3（標準）</button>
+            <button type="button" data-crop-ratio="1:1" aria-pressed="false">1:1（正方形）</button>
+            <button type="button" data-crop-ratio="free" aria-pressed="false">自由</button>
+          </div>
+          <label class="crop-zoom">
+            拡大率
+            <input id="crop-zoom" type="range" min="1" max="3" step="0.01" value="1" aria-label="拡大率" />
+            <span id="crop-zoom-label">1.0倍</span>
+          </label>
+        </div>
+        <p class="marker-hint">
+          枠の中をドラッグして切り抜く位置を動かし、スライダーで1.0倍から3.0倍まで拡大できます。自由のときは枠の角をドラッグして大きさを変えられます。
+        </p>
+        <div class="crop-stage">
+          <canvas id="crop-canvas" aria-label="切り抜きプレビュー"></canvas>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" data-crop-action="reset">元の画像に戻す</button>
+          <button type="button" class="btn btn-primary" data-crop-action="apply">トリミングを確定</button>
         </div>
       </div>
     </div>

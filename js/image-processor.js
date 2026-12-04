@@ -22,6 +22,37 @@ export async function compressImageFiles(files, options = {}) {
   return { results, errors };
 }
 
+/** 取り込み済みJPEGから、指定範囲を長辺1200px以内で切り出す。 */
+export async function cropImageDataUrl(dataUrl, rect) {
+  const image = await loadHtmlImage(dataUrl);
+  const sourceW = image.naturalWidth || image.width;
+  const sourceH = image.naturalHeight || image.height;
+  if (!sourceW || !sourceH) throw new Error("寸法を取得できません");
+  const sx = clamp(rect.sx, 0, sourceW - 1);
+  const sy = clamp(rect.sy, 0, sourceH - 1);
+  const sw = clamp(rect.sw, 1, sourceW - sx);
+  const sh = clamp(rect.sh, 1, sourceH - sy);
+  const scale = Math.min(1, MAX_LONG_SIDE / Math.max(sw, sh));
+  const width = Math.max(1, Math.round(sw * scale));
+  const height = Math.max(1, Math.round(sh * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(image, sx, sy, sw, sh, 0, 0, width, height);
+  const url = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
+  if (!url.startsWith("data:image/jpeg")) throw new Error("切り抜きに失敗しました");
+  return url;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
 export async function compressImageFile(file) {
   const source = await decodeImage(file);
   try {

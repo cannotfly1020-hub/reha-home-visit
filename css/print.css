@@ -110,6 +110,7 @@ body.print-preview .print-root {
 .print-photo-table,
 .print-photo-table tr,
 .print-photo-table td,
+.print-photo-pair,
 .print-sign,
 .print-prose {
   break-inside: avoid;
@@ -154,6 +155,24 @@ body.print-preview .print-root {
   margin: 0 auto;
   break-inside: avoid;
   page-break-inside: avoid;
+}
+
+.print-photo-pair {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5mm;
+  height: 52mm;
+}
+
+.print-photo-img .print-photo-pair img {
+  flex: 1 1 0;
+  width: 0;
+  height: 52mm;
+  max-width: 100%;
+  max-height: 52mm;
+  margin: 0;
+  object-fit: contain;
 }
 
 .print-photo-no,

@@ -1,6 +1,7 @@
 import * as db from "./db.js";
 import { compressImageFiles } from "./image-processor.js";
 import { createCanvasMarker } from "./canvas-marker.js";
+import { createCropper } from "./cropper.js";
 import {
   CARE_LEVELS,
   CLINIC,
@@ -22,12 +23,16 @@ const photoList = document.getElementById("photo-list");
 const photoSection = document.getElementById("sec-photos");
 const dropzone = document.getElementById("dropzone");
 const photoInput = document.getElementById("photo-input");
+const subPhotoInput = document.getElementById("sub-photo-input");
 const listModal = document.getElementById("list-modal");
 const markerModal = document.getElementById("marker-modal");
+const cropModal = document.getElementById("crop-modal");
 const printRoot = document.getElementById("print-root");
 const importInput = document.getElementById("import-input");
 
 const marker = createCanvasMarker(markerModal, { onToggle: syncModalLock });
+const cropper = createCropper(cropModal, { onToggle: syncModalLock });
+let subTargetId = "";
 
 let report = null;
 let dirty = false;
@@ -206,25 +211,105 @@ function acceptedLocationTag(value) {
   return "";
 }
 
+function imageUrl(value) {
+  return typeof value === "string" && value.startsWith("data:image/") ? value : "";
+}
+
+function sanitizeAnnotations(list) {
+  const annotations = [];
+  if (!Array.isArray(list)) return annotations;
+  for (const item of list) {
+    const clean = sanitizeAnnotation(item);
+    if (clean) annotations.push(clean);
+  }
+  return annotations;
+}
+
+function sanitizeCrop(crop) {
+  if (!crop || typeof crop !== "object") return null;
+  const ratio = crop.ratio === "1:1" || crop.ratio === "free" || crop.ratio === "4:3" ? crop.ratio : "4:3";
+  const zoom = Number(crop.zoom);
+  const sx = Number(crop.sx);
+  const sy = Number(crop.sy);
+  const sw = Number(crop.sw);
+  const sh = Number(crop.sh);
+  if (![zoom, sx, sy, sw, sh].every((value) => Number.isFinite(value))) return null;
+  if (sw < 8 || sh < 8 || sx < -1 || sy < -1) return null;
+  return {
+    ratio,
+    zoom: Math.min(3, Math.max(1, Math.round(zoom * 100) / 100)),
+    sx: Math.round(sx * 10) / 10,
+    sy: Math.round(sy * 10) / 10,
+    sw: Math.round(sw * 10) / 10,
+    sh: Math.round(sh * 10) / 10,
+  };
+}
+
+function normalizeSlot(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const rawImage = imageUrl(raw.rawImage) || imageUrl(raw.originalImage);
+  const originalImage = imageUrl(raw.originalImage) || rawImage;
+  if (!rawImage || !originalImage) return null;
+  return {
+    rawImage,
+    originalImage,
+    annotatedImage: imageUrl(raw.annotatedImage),
+    annotations: sanitizeAnnotations(raw.annotations),
+    crop: sanitizeCrop(raw.crop),
+  };
+}
+
+function slotFromImage(dataUrl) {
+  return {
+    rawImage: dataUrl,
+    originalImage: dataUrl,
+    annotatedImage: "",
+    annotations: [],
+    crop: null,
+  };
+}
+
+function newPhoto(slot) {
+  return {
+    id: createId(),
+    locationTag: "",
+    comment: "",
+    main: slot,
+    sub: null,
+  };
+}
+
+function slotOf(photo, role) {
+  if (!photo) return null;
+  return role === "sub" ? photo.sub : photo.main;
+}
+
+function slotDisplay(slot) {
+  return slot.annotatedImage || slot.originalImage;
+}
+
+function sameCrop(left, right) {
+  if (!left && !right) return true;
+  if (!left || !right || left.ratio !== right.ratio) return false;
+  return (
+    Math.abs(left.zoom - right.zoom) < 0.02 &&
+    Math.abs(left.sx - right.sx) < 2 &&
+    Math.abs(left.sy - right.sy) < 2 &&
+    Math.abs(left.sw - right.sw) < 2 &&
+    Math.abs(left.sh - right.sh) < 2
+  );
+}
+
 function normalizePhoto(raw) {
   if (!raw || typeof raw !== "object") return null;
-  if (typeof raw.originalImage !== "string" || !raw.originalImage.startsWith("data:image/")) return null;
-  const annotations = [];
-  if (Array.isArray(raw.annotations)) {
-    for (const item of raw.annotations) {
-      const clean = sanitizeAnnotation(item);
-      if (clean) annotations.push(clean);
-    }
-  }
-  const annotatedImage =
-    typeof raw.annotatedImage === "string" && raw.annotatedImage.startsWith("data:image/") ? raw.annotatedImage : "";
+  const main = normalizeSlot(raw.main) || normalizeSlot(raw);
+  if (!main) return null;
   return {
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : createId(),
     locationTag: acceptedLocationTag(raw.locationTag),
     comment: str(raw.comment),
-    originalImage: raw.originalImage,
-    annotatedImage,
-    annotations,
+    main,
+    sub: normalizeSlot(raw.sub),
   };
 }
 
@@ -351,7 +436,7 @@ function updateHeading() {
 }
 
 function syncModalLock() {
-  const anyOpen = !listModal.hidden || !markerModal.hidden;
+  const anyOpen = !listModal.hidden || !markerModal.hidden || !cropModal.hidden;
   document.body.classList.toggle("modal-open", anyOpen);
 }
 
@@ -598,7 +683,8 @@ function applyQuery(target, query) {
 }
 
 function updatePhotoCount() {
-  document.getElementById("photo-count-label").textContent = `${report.photos.length}枚`;
+  const count = report.photos.reduce((total, photo) => total + 1 + (photo.sub ? 1 : 0), 0);
+  document.getElementById("photo-count-label").textContent = `${count}枚`;
   document.getElementById("photo-empty").hidden = report.photos.length > 0;
 }
 
@@ -619,17 +705,46 @@ function fillChips(container, photo) {
   }
 }
 
-function renderPhotoCard(photo, index, total) {
+function renderSlot(photo, slot, role) {
+  const label = role === "sub" ? "サブ" : "メイン";
   const img = h("img", {
     class: "photo-thumb",
-    src: photo.annotatedImage || photo.originalImage,
-    alt: `現場写真 ${index + 1}`,
+    src: slotDisplay(slot),
+    alt: `${label}写真`,
   });
-  img.addEventListener("click", () => openMarkerFor(photo.id));
-  const thumb = h("div", { class: "thumb-wrap" }, [
-    img,
-    photo.annotations.length ? h("span", { class: "mark-badge" }, "描き込みあり") : null,
+  img.addEventListener("click", () => openMarkerFor(photo.id, role));
+  const actions = [
+    h(
+      "button",
+      { type: "button", class: "btn btn-secondary btn-small", "data-action": "crop", "data-id": photo.id, "data-slot": role },
+      "拡大・トリミング",
+    ),
+    h(
+      "button",
+      { type: "button", class: "btn btn-secondary btn-small", "data-action": "mark", "data-id": photo.id, "data-slot": role },
+      "描き込み",
+    ),
+  ];
+  if (role === "sub") {
+    actions.push(
+      h(
+        "button",
+        { type: "button", class: "btn btn-danger btn-small", "data-action": "remove-sub", "data-id": photo.id },
+        "サブを削除",
+      ),
+    );
+  }
+  return h("div", { class: "photo-slot" }, [
+    h("p", { class: "slot-label" }, label),
+    h("div", { class: "thumb-wrap" }, [
+      img,
+      slot.annotations.length ? h("span", { class: "mark-badge" }, "描き込みあり") : null,
+    ]),
+    h("div", { class: "slot-actions" }, actions),
   ]);
+}
+
+function renderPhotoCard(photo, index, total) {
   const select = h("select", { "data-field": "location", "data-id": photo.id, "aria-label": "場所" });
   select.append(h("option", { value: "" }, "場所を選択"));
   const tags = LOCATION_TAGS.slice();
@@ -652,18 +767,29 @@ function renderPhotoCard(photo, index, total) {
   const down = h("button", { type: "button", class: "btn btn-secondary btn-small", "data-action": "down", "data-id": photo.id }, "下へ");
   if (index === 0) up.disabled = true;
   if (index === total - 1) down.disabled = true;
-  const card = h("article", { class: photo.locationTag ? "photo-card has-tag" : "photo-card", "data-photo-id": photo.id }, [
-    h("div", {}, [thumb, h("p", { class: "photo-zoom-hint" }, "クリックで拡大して描き込み")]),
+  const sideButton = photo.sub
+    ? h(
+        "button",
+        { type: "button", class: "btn btn-secondary btn-small", "data-action": "swap", "data-id": photo.id },
+        "左右を入れ替え",
+      )
+    : h(
+        "button",
+        { type: "button", class: "btn btn-secondary btn-small", "data-action": "add-sub", "data-id": photo.id },
+        "＋ 横に写真を追加",
+      );
+  const cardClass = ["photo-card", photo.locationTag ? "has-tag" : "", photo.sub ? "has-sub" : ""].filter(Boolean).join(" ");
+  const card = h("article", { class: cardClass, "data-photo-id": photo.id }, [
+    h("div", { class: "photo-side" }, [
+      h("div", { class: "slot-row" }, [renderSlot(photo, photo.main, "main"), photo.sub ? renderSlot(photo, photo.sub, "sub") : null]),
+      sideButton,
+      h("p", { class: "photo-zoom-hint" }, "写真をクリックすると描き込めます"),
+    ]),
     h("div", { class: "photo-main" }, [
       select,
       textarea,
       chips,
       h("div", { class: "photo-tools" }, [
-        h(
-          "button",
-          { type: "button", class: "btn btn-secondary btn-small", "data-action": "mark", "data-id": photo.id },
-          "赤線・矢印を描き込む",
-        ),
         up,
         down,
         h(
@@ -721,28 +847,101 @@ function deletePhoto(id) {
   markDirty();
 }
 
-function openMarkerFor(photoId) {
+function openMarkerFor(photoId, role = "main") {
   const photo = findPhoto(photoId);
-  if (!photo) return;
+  const slot = slotOf(photo, role);
+  if (!slot) return;
+  const title = document.getElementById("marker-title");
+  title.textContent = role === "sub" ? "写真マーキング（サブ）" : "写真マーキング（メイン）";
   markerReturnFocus = document.activeElement;
   marker.open({
-    src: photo.originalImage,
-    annotations: cloneReport(photo.annotations || []),
+    src: slot.originalImage,
+    annotations: cloneReport(slot.annotations || []),
     onSave: (result) => {
-      const current = findPhoto(photoId);
+      const current = slotOf(findPhoto(photoId), role);
       if (!current) return;
       current.annotations = result.annotations;
       current.annotatedImage = result.annotatedImage;
       renderPhotos();
       markDirty();
-      markerReturnFocus = document.querySelector(`[data-photo-id="${cssEscape(photoId)}"] [data-action="mark"]`);
+      markerReturnFocus = document.querySelector(
+        `[data-photo-id="${cssEscape(photoId)}"] [data-action="mark"][data-slot="${role}"]`,
+      );
     },
     onClose: () => {
+      title.textContent = "写真マーキング";
       if (markerReturnFocus && markerReturnFocus.isConnected && typeof markerReturnFocus.focus === "function") {
         markerReturnFocus.focus();
       }
     },
   });
+}
+
+function openCropFor(photoId, role = "main") {
+  const photo = findPhoto(photoId);
+  const slot = slotOf(photo, role);
+  if (!slot) return;
+  const title = document.getElementById("crop-title");
+  title.textContent = role === "sub" ? "拡大・トリミング（サブ）" : "拡大・トリミング（メイン）";
+  markerReturnFocus = document.activeElement;
+  cropper.open({
+    src: slot.rawImage,
+    initialCrop: slot.crop,
+    onApply: (result) => {
+      const current = slotOf(findPhoto(photoId), role);
+      if (!current || sameCrop(current.crop, result.crop)) return;
+      current.originalImage = result.dataUrl;
+      current.crop = result.crop;
+      current.annotations = [];
+      current.annotatedImage = "";
+      renderPhotos();
+      markDirty();
+    },
+    onReset: () => {
+      const current = slotOf(findPhoto(photoId), role);
+      if (!current) return;
+      const unchanged = current.originalImage === current.rawImage && !current.annotations.length && !current.crop;
+      current.originalImage = current.rawImage;
+      current.crop = null;
+      current.annotations = [];
+      current.annotatedImage = "";
+      renderPhotos();
+      if (!unchanged) markDirty();
+      toast("元の画像に戻しました。");
+    },
+    onClose: () => {
+      title.textContent = "拡大・トリミング";
+      if (markerReturnFocus && markerReturnFocus.isConnected && typeof markerReturnFocus.focus === "function") {
+        markerReturnFocus.focus();
+      }
+    },
+  });
+}
+
+function swapPhotoSlots(photoId) {
+  const photo = findPhoto(photoId);
+  if (!photo?.sub) return;
+  const main = photo.main;
+  photo.main = photo.sub;
+  photo.sub = main;
+  renderPhotos();
+  markDirty();
+}
+
+function removeSubPhoto(photoId) {
+  const photo = findPhoto(photoId);
+  if (!photo?.sub) return;
+  if (!window.confirm("横の写真を削除しますか？")) return;
+  photo.sub = null;
+  renderPhotos();
+  markDirty();
+}
+
+function pickSubPhoto(photoId) {
+  const photo = findPhoto(photoId);
+  if (!photo || photo.sub || importingPhotos) return;
+  subTargetId = photoId;
+  subPhotoInput.click();
 }
 
 function isImageFile(file) {
@@ -770,14 +969,7 @@ async function addFiles(fileList) {
       },
     });
     for (const item of results) {
-      report.photos.push({
-        id: createId(),
-        locationTag: "",
-        comment: "",
-        originalImage: item.originalImage,
-        annotatedImage: "",
-        annotations: [],
-      });
+      report.photos.push(newPhoto(slotFromImage(item.originalImage)));
     }
     if (results.length) {
       renderPhotos();
@@ -792,6 +984,44 @@ async function addFiles(fileList) {
     dropzone.classList.remove("is-busy");
     dropzone.removeAttribute("aria-busy");
     status.textContent = "長辺1200pxのJPEGに自動圧縮します";
+  }
+}
+
+async function addSubPhoto(photoId, fileList) {
+  if (importingPhotos) return;
+  const incoming = [...fileList].filter(isImageFile);
+  if (!incoming.length) {
+    toast("画像ファイルを選択してください。", "error");
+    return;
+  }
+  const photo = findPhoto(photoId);
+  if (!photo) return;
+  if (photo.sub) {
+    toast("横の写真はすでにあります。入れ替えるときは、一度サブを削除してください。");
+    return;
+  }
+  importingPhotos = true;
+  try {
+    const { results, errors } = await compressImageFiles(incoming);
+    const current = findPhoto(photoId);
+    if (!current || current.sub) {
+      if (current?.sub) toast("横の写真はすでにあります。入れ替えるときは、一度サブを削除してください。");
+      return;
+    }
+    if (!results.length) {
+      toast("画像を読み込めませんでした。JPEG、PNG、WebPなどを選んでください。", "error");
+      return;
+    }
+    current.sub = slotFromImage(results[0].originalImage);
+    for (const item of results.slice(1)) {
+      report.photos.push(newPhoto(slotFromImage(item.originalImage)));
+    }
+    renderPhotos();
+    markDirty();
+    if (errors.length) toast("横の写真を追加しました。読み込めないファイルがあります。");
+    else toast(results.length > 1 ? "横の写真を追加し、残りは新しいカードにしました。" : "横の写真を追加しました。");
+  } finally {
+    importingPhotos = false;
   }
 }
 
@@ -1134,12 +1364,15 @@ function buildPhotoSection() {
   const section = h("section", { class: "print-block" }, [h("h2", {}, "現場写真")]);
   report.photos.forEach((photo, index) => {
     const tag = photo.locationTag || "場所未設定";
-    const img = h("img", { src: photo.annotatedImage || photo.originalImage, alt: `${tag}の写真` });
+    const mainImage = h("img", { src: slotDisplay(photo.main), alt: `${tag}の写真` });
+    const images = photo.sub
+      ? h("div", { class: "print-photo-pair" }, [mainImage, h("img", { src: slotDisplay(photo.sub), alt: `${tag}の拡大写真` })])
+      : mainImage;
     const text = h("div", {}, [
       h("div", {}, [h("span", { class: "print-photo-no" }, String(index + 1)), h("span", { class: "print-badge" }, tag)]),
       h("p", { class: "print-comment" }, photo.comment.trim()),
     ]);
-    const tr = h("tr", {}, [h("td", { class: "print-photo-img" }, img), h("td", { class: "print-photo-text" }, text)]);
+    const tr = h("tr", {}, [h("td", { class: "print-photo-img" }, images), h("td", { class: "print-photo-text" }, text)]);
     section.append(h("table", { class: "print-photo-table" }, h("tbody", {}, tr)));
   });
   return section;
@@ -1228,7 +1461,11 @@ function bindEvents() {
     else if (action === "up") movePhoto(id, -1);
     else if (action === "down") movePhoto(id, 1);
     else if (action === "delete") deletePhoto(id);
-    else if (action === "mark") openMarkerFor(id);
+    else if (action === "mark") openMarkerFor(id, button.dataset.slot || "main");
+    else if (action === "crop") openCropFor(id, button.dataset.slot || "main");
+    else if (action === "add-sub") pickSubPhoto(id);
+    else if (action === "swap") swapPhotoSlots(id);
+    else if (action === "remove-sub") removeSubPhoto(id);
   });
 
   photoList.addEventListener("input", (event) => {
@@ -1267,21 +1504,35 @@ function bindEvents() {
     if (photoInput.files && photoInput.files.length) addFiles(photoInput.files);
     photoInput.value = "";
   });
+  subPhotoInput.addEventListener("change", () => {
+    const targetId = subTargetId;
+    subTargetId = "";
+    if (targetId && subPhotoInput.files && subPhotoInput.files.length) addSubPhoto(targetId, subPhotoInput.files);
+    subPhotoInput.value = "";
+  });
 
   photoSection.addEventListener("dragover", (event) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
-    dropzone.classList.add("is-dragover");
+    const card = event.target.closest ? event.target.closest(".photo-card") : null;
+    dropzone.classList.toggle("is-dragover", !card);
+    for (const item of photoList.querySelectorAll(".photo-card")) {
+      const photo = findPhoto(item.dataset.photoId);
+      item.classList.toggle("is-drop", item === card && Boolean(photo) && !photo.sub);
+    }
   });
   photoSection.addEventListener("dragleave", (event) => {
-    if (!photoSection.contains(event.relatedTarget)) dropzone.classList.remove("is-dragover");
+    if (!photoSection.contains(event.relatedTarget)) clearPhotoDropState();
   });
   photoSection.addEventListener("drop", (event) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
     event.stopPropagation();
-    dropzone.classList.remove("is-dragover");
-    if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files);
+    const card = event.target.closest ? event.target.closest(".photo-card") : null;
+    clearPhotoDropState();
+    if (!event.dataTransfer.files.length) return;
+    if (card) addSubPhoto(card.dataset.photoId, event.dataTransfer.files);
+    else addFiles(event.dataTransfer.files);
   });
   window.addEventListener("dragover", (event) => {
     if (hasFiles(event)) event.preventDefault();
@@ -1353,6 +1604,11 @@ function bindEvents() {
 
 function hasFiles(event) {
   return Boolean(event.dataTransfer && [...event.dataTransfer.types].includes("Files"));
+}
+
+function clearPhotoDropState() {
+  dropzone.classList.remove("is-dragover");
+  for (const item of photoList.querySelectorAll(".photo-card")) item.classList.remove("is-drop");
 }
 
 const LAUNCH_KEYS = [

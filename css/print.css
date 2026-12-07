@@ -310,6 +310,39 @@ body.print-preview .print-root {
   letter-spacing: 0.01em;
 }
 
+.fs-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 2.5mm;
+}
+
+.fs-split p {
+  min-width: 0;
+}
+
+.fs-move {
+  display: grid;
+  grid-template-columns: 16mm 1fr;
+  column-gap: 1mm;
+  align-items: start;
+}
+
+.fs-sub {
+  display: inline-block;
+  min-width: 8mm;
+  margin-right: 0.8mm;
+  font-weight: 700;
+}
+
+.print-root .field-sheet h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  letter-spacing: 0;
+  break-after: auto;
+  page-break-after: auto;
+}
+
 .fs-chip {
   display: inline-block;
   margin: 0 0.15mm;
@@ -407,14 +440,15 @@ body.print-preview .print-root {
 }
 
 .fs-foot {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2mm;
-  align-items: end;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6mm;
 }
 
 .fs-hope {
   min-width: 0;
+  border: 1px solid #1e293b;
+  padding: 0.3mm 1.2mm 0.4mm;
 }
 
 .fs-hope h2 {
@@ -422,20 +456,29 @@ body.print-preview .print-root {
 }
 
 .fs-ruled {
-  height: 11mm;
-  margin-top: 0.3mm;
+  height: 10.2mm;
+  margin-top: 0.2mm;
   background-image: repeating-linear-gradient(
     to bottom,
     transparent 0,
-    transparent 3.4mm,
-    #d5dde4 3.4mm,
-    #d5dde4 3.55mm
+    transparent 3.2mm,
+    #d5dde4 3.2mm,
+    #d5dde4 3.35mm
   );
 }
 
 .fs-signline {
-  text-align: right;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 4mm;
   line-height: 1.35;
+}
+
+.fs-clinic {
+  flex: 0 0 auto;
+  font-weight: 700;
+  text-align: right;
 }
 
 /* printToPDF は画面上の 0×0 の箱をそのまま白紙にすることがある。

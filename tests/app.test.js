@@ -355,13 +355,30 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
   assert.match(html, /9） 台所/);
   assert.match(html, /調理台：高さ <span class="fs-box"><\/span>/);
   assert.match(html, /洗面までの高さ <span class="fs-box"><\/span>/);
+  assert.match(html, /class="fs-split"/);
   assert.match(html, /主介護者/);
   assert.match(html, /他介護者/);
+  assert.match(html, /1\.常に在宅している/);
+  assert.match(html, /2\.必要に応じている/);
+  assert.match(html, /3\.いない/);
+  assert.match(html, /移動方法/);
+  assert.match(html, /屋内/);
+  assert.match(html, /屋外/);
+  assert.match(html, /上り口の段差（<span class="fs-chip">無<\/span>/);
   assert.match(html, /持ち家/);
   assert.match(html, /住宅改修の有無/);
+  assert.match(html, /生活するうえで特に問題となるような場所/);
   assert.match(html, /本人・家族の希望/);
-  assert.match(html, /訪問者<b>理学療法士　佐藤 花子<\/b>/);
+  assert.match(html, /訪問者サイン<b>理学療法士　佐藤 花子<\/b>/);
+  assert.match(html, /class="fs-clinic">伊藤内科医院 リハビリテーション部/);
   assert.match(html, /border-radius: 3px|fs-box/);
+
+  const blank = buildFieldSheetHtml({});
+  assert.match(blank, /令和<span class="fs-write"><\/span>年<span class="fs-write"><\/span>月<span class="fs-write"><\/span>日/);
+  assert.match(blank, /疾患名<\/span><span class="fs-write is-wide"><\/span>/);
+  assert.match(blank, /氏名<\/span><span class="fs-write is-wide"><\/span>/);
+  assert.match(blank, /訪問者サイン<span class="fs-write is-wide"><\/span>/);
+  assert.doesNotMatch(blank, /is-checked/);
 
   const app = read("js/app.js");
   const main = read("main.js");
@@ -379,6 +396,11 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
   assert.match(css, /height:\s*5\.5mm/);
   assert.match(css, /\.fs-chip\.is-checked/);
   assert.match(css, /print-color-adjust:\s*exact/);
+  assert.match(css, /\.fs-split\s*\{[^}]*grid-template-columns:\s*1fr 1fr/s);
+  assert.match(css, /\.fs-signline\s*\{[^}]*justify-content:\s*space-between/s);
+  assert.match(css, /\.print-root \.field-sheet h2/);
+  assert.match(css, /height:\s*278mm/);
+  assert.match(css, /overflow:\s*hidden/);
   assert.doesNotMatch(css, /\.print-host[^{]*\{[^}]*display:\s*none/);
 });
 

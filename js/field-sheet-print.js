@@ -41,8 +41,16 @@ function blank(wide) {
   return `<span class="fs-write${wide ? " is-wide" : ""}"></span>`;
 }
 
+function choice(first, second, which) {
+  return `${chip(first, which === first)}<span class="fs-dot">・</span>${chip(second, which === second)}`;
+}
+
 function yesNo(which) {
-  return `${chip("有", which === "有")}<span class="fs-dot">・</span>${chip("無", which === "無")}`;
+  return choice("有", "無", which);
+}
+
+function noYes(which) {
+  return choice("無", "有", which);
 }
 
 function handrail(value) {
@@ -77,7 +85,7 @@ function careChips(level) {
 function stepPair(value) {
   const shown = text(value);
   const presence = shown ? "有" : "";
-  return `${yesNo(presence)}／約 ${cm(shown)}`;
+  return `${noYes(presence)}／約 ${cm(shown)}`;
 }
 
 function row(mark, title, body) {
@@ -174,8 +182,13 @@ export function buildFieldSheetHtml(report) {
         <p><span class="fs-k">主介護者</span>（${yesNo("")}）続柄：${blank()}／${dots([{ label: "1.常に在宅している", on: false }, { label: "2.必要に応じている", on: false }, { label: "3.いない", on: false }])}</p>
         <p><span class="fs-k">他介護者</span>（${yesNo("")}）続柄：${blank()}／${dots([{ label: "1.常に在宅している", on: false }, { label: "2.必要に応じている", on: false }, { label: "3.いない", on: false }])}</p>
       </div>
-      <p><span class="fs-k">屋内</span>${dots(["独歩", "杖", "歩行器", "車椅子"])}<span class="fs-dot">・</span>その他（${blank()}）</p>
-      <p><span class="fs-k">屋外</span>${dots(["独歩", "杖", "歩行器", "車椅子"])}<span class="fs-dot">・</span>その他（${blank()}）</p>
+      <div class="fs-move">
+        <span class="fs-k">移動方法</span>
+        <div>
+          <p><span class="fs-sub">屋内</span>${dots(["独歩", "杖", "歩行器", "車椅子"])}<span class="fs-dot">・</span>その他（${blank()}）</p>
+          <p><span class="fs-sub">屋外</span>${dots(["独歩", "杖", "歩行器", "車椅子"])}<span class="fs-dot">・</span>その他（${blank()}）</p>
+        </div>
+      </div>
     </section>
     <section class="fs-house">
       <p>1.居住について a.持ち家【① ${chip("一戸建て", false)} ② ${chip("マンション", false)}／${blank()}階、エレベーター（${yesNo("")}）】</p>
@@ -190,8 +203,8 @@ export function buildFieldSheetHtml(report) {
         <div class="fs-ruled"></div>
       </section>
       <div class="fs-signline">
-        <p>訪問者${sign ? `<b>${esc(sign)}</b>` : blank(true)}</p>
-        <p>${esc(CLINIC.name)} ${esc(CLINIC.department)}</p>
+        <p>訪問者サイン${sign ? `<b>${esc(sign)}</b>` : blank(true)}</p>
+        <p class="fs-clinic">${esc(CLINIC.name)} ${esc(CLINIC.department)}</p>
       </div>
     </footer>
   </article>`;

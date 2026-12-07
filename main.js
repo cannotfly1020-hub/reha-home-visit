@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 
@@ -329,6 +329,54 @@ function buildPdfFilename(patientName, stamp) {
   return `${safe}様_家屋調査報告書_${day}.pdf`;
 }
 
+function buildSyncPdfFilename(patientId, patientName, stamp) {
+  const id = String(patientId || "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
+    .replace(/[\s.]+$/g, "")
+    .trim();
+  const name = String(patientName || "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
+    .replace(/[ \u3000\t\n\r\f\v]/g, "")
+    .replace(/[\s.]+$/g, "")
+    .trim();
+  const day = String(stamp || "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
+    .trim();
+  if (id) {
+    return name ? `${id}_${name}様_家屋調査報告書.pdf` : `${id}_家屋調査報告書.pdf`;
+  }
+  if (!name) return `家屋調査報告書_${day}.pdf`;
+  return `${name}様_家屋調査報告書_${day}.pdf`;
+}
+
+const SYNC_PDF_DIR_NAME = "家屋調査報告書PDF";
+
+function defaultSyncPdfFolder() {
+  const base = pdfSaveDirectory();
+  if (!base) return SYNC_PDF_DIR_NAME;
+  return path.join(base, SYNC_PDF_DIR_NAME);
+}
+
+function resolveSyncPdfFolder(requested) {
+  const custom = typeof requested === "string" ? requested.trim() : "";
+  if (custom) return custom;
+  return defaultSyncPdfFolder();
+}
+
+function readSavePdfRequest(payload) {
+  if (typeof payload === "string") {
+    return { patientId: "", patientName: payload, syncFolderPath: "" };
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { patientId: "", patientName: "", syncFolderPath: "" };
+  }
+  return {
+    patientId: typeof payload.patientId === "string" ? payload.patientId : "",
+    patientName: typeof payload.patientName === "string" ? payload.patientName : "",
+    syncFolderPath: typeof payload.syncFolderPath === "string" ? payload.syncFolderPath : "",
+  };
+}
+
 function ledgerPdfFilename(patientId, patientName) {
   const clean = (value) => String(value || "").replace(/[\\/:*?"<>|]/g, "").trim();
   const id = clean(patientId);
@@ -420,13 +468,49 @@ ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
   }
 });
 
-ipcMain.handle("save-pdf", async (event, patientName) => {
+ipcMain.handle("get-default-sync-pdf-folder", () => {
+  return { path: defaultSyncPdfFolder() };
+});
+
+ipcMain.handle("select-sync-pdf-folder", async () => {
+  try {
+    const parent = BrowserWindow.getFocusedWindow() || mainWindow;
+    const options = {
+      title: "連携PDFフォルダ",
+      buttonLabel: "このフォルダを使う",
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths || !result.filePaths[0]) {
+      return { canceled: true, path: "" };
+    }
+    return { canceled: false, path: result.filePaths[0] };
+  } catch {
+    return { canceled: true, path: "", message: "フォルダを選べませんでした。" };
+  }
+});
+
+ipcMain.handle("open-sync-pdf-folder", async (_event, folder) => {
+  try {
+    const target = resolveSyncPdfFolder(folder);
+    fs.mkdirSync(target, { recursive: true });
+    const errorMessage = await shell.openPath(target);
+    if (errorMessage) return { ok: false, message: errorMessage, path: target };
+    return { ok: true, path: target };
+  } catch (error) {
+    const message = error && error.message ? String(error.message) : "フォルダを開けませんでした。";
+    return { ok: false, message };
+  }
+});
+
+ipcMain.handle("save-pdf", async (event, payload) => {
   const parent = BrowserWindow.fromWebContents(event.sender) || mainWindow;
   if (!parent || parent.isDestroyed()) {
     return { success: false, message: "保存先を表示するウィンドウがありません。" };
   }
+  const request = readSavePdfRequest(payload);
   try {
-    const filename = buildPdfFilename(typeof patientName === "string" ? patientName : "", localCompactStamp());
+    const filename = buildPdfFilename(request.patientName, localCompactStamp());
     const directory = pdfSaveDirectory();
     if (parent.isMinimized()) parent.restore();
     parent.show();
@@ -448,7 +532,18 @@ ipcMain.handle("save-pdf", async (event, patientName) => {
       return { success: false, message: "PDFが空でした。報告書の内容を確認して、もう一度保存してください。" };
     }
     await fs.promises.writeFile(picked.filePath, pdfBuffer);
-    return { success: true, filePath: picked.filePath };
+    let syncWarning = "";
+    try {
+      const folder = resolveSyncPdfFolder(request.syncFolderPath);
+      fs.mkdirSync(folder, { recursive: true });
+      const syncName = buildSyncPdfFilename(request.patientId, request.patientName, localCompactStamp());
+      const syncFile = fileInsideFolder(folder, syncName);
+      if (!syncFile) throw new Error("連携PDFのファイル名を確認してください。");
+      await fs.promises.writeFile(syncFile, pdfBuffer);
+    } catch (error) {
+      syncWarning = error && error.message ? String(error.message) : "連携フォルダへ書き出せませんでした。";
+    }
+    return { success: true, filePath: picked.filePath, syncWarning };
   } catch (error) {
     const message = error && error.message ? String(error.message) : "PDFを保存できませんでした。";
     return { success: false, message };

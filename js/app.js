@@ -20,6 +20,7 @@ const LS_ROLE = "reha-home-visit:therapistRole";
 const LS_NAME = "reha-home-visit:therapistName";
 const LS_BACKUP_FOLDER = "reha-home-visit:backupFolder";
 const LS_BACKUP_AT = "reha-home-visit:backupAt";
+const LS_SYNC_PDF_FOLDER = "reha-home-visit:syncPdfFolder";
 const AUTOSAVE_MS = 500;
 const BACKUP_DEBOUNCE_MS = 3000;
 
@@ -513,6 +514,7 @@ function canAutoBackup() {
   );
 }
 
+let defaultSyncPdfFolder = "";
 let backupTimer = 0;
 let backupRunning = false;
 let backupAgain = false;
@@ -614,8 +616,88 @@ function clearBackupFolder() {
   setBackupStatus("idle", "自動バックアップは停止しています");
 }
 
+function canSyncPdfFolder() {
+  return Boolean(
+    window.electronAPI &&
+      typeof window.electronAPI.selectSyncPdfFolder === "function" &&
+      typeof window.electronAPI.getDefaultSyncPdfFolder === "function",
+  );
+}
+
+function renderSyncPdfSettings() {
+  const desktop = canSyncPdfFolder();
+  const note = document.getElementById("sync-pdf-browser-note");
+  const panel = document.getElementById("sync-pdf-desktop");
+  if (note) note.hidden = desktop;
+  if (panel) panel.hidden = !desktop;
+  const custom = readLocal(LS_SYNC_PDF_FOLDER);
+  const pathEl = document.getElementById("sync-pdf-path");
+  if (pathEl) pathEl.textContent = custom || defaultSyncPdfFolder || "初期フォルダ";
+  const status = document.getElementById("sync-pdf-status");
+  if (!status) return;
+  status.dataset.state = "idle";
+  status.textContent = custom ? "変更したフォルダを使います。" : "初期フォルダを使います。";
+}
+
+async function loadDefaultSyncPdfFolder() {
+  if (!canSyncPdfFolder()) {
+    defaultSyncPdfFolder = "";
+    renderSyncPdfSettings();
+    return;
+  }
+  try {
+    const result = await window.electronAPI.getDefaultSyncPdfFolder();
+    defaultSyncPdfFolder = result && typeof result.path === "string" ? result.path : "";
+  } catch {
+    defaultSyncPdfFolder = "";
+  }
+  renderSyncPdfSettings();
+}
+
+async function chooseSyncPdfFolder() {
+  if (!canSyncPdfFolder()) return;
+  let result;
+  try {
+    result = await window.electronAPI.selectSyncPdfFolder();
+  } catch (error) {
+    const detail = error && error.message ? String(error.message) : "";
+    toast(detail ? `フォルダを選べませんでした（${detail}）` : "フォルダを選べませんでした。", "error");
+    return;
+  }
+  if (!result || result.canceled || !result.path) return;
+  writeLocal(LS_SYNC_PDF_FOLDER, result.path);
+  renderSyncPdfSettings();
+}
+
+function resetSyncPdfFolder() {
+  removeLocal(LS_SYNC_PDF_FOLDER);
+  renderSyncPdfSettings();
+}
+
+async function openSyncPdfFolder() {
+  if (!window.electronAPI || typeof window.electronAPI.openSyncPdfFolder !== "function") return;
+  try {
+    const result = await window.electronAPI.openSyncPdfFolder(readLocal(LS_SYNC_PDF_FOLDER));
+    if (result && result.ok === false) {
+      const status = document.getElementById("sync-pdf-status");
+      if (status) {
+        status.dataset.state = "error";
+        status.textContent = result.message || "フォルダを開けませんでした。";
+      }
+    }
+  } catch (error) {
+    const status = document.getElementById("sync-pdf-status");
+    if (status) {
+      status.dataset.state = "error";
+      status.textContent = error && error.message ? String(error.message) : "フォルダを開けませんでした。";
+    }
+  }
+}
+
 function openSettings() {
   renderBackupSettings();
+  renderSyncPdfSettings();
+  loadDefaultSyncPdfFolder();
   if (!document.getElementById("backup-status").textContent) {
     setBackupStatus("idle", readLocal(LS_BACKUP_FOLDER) ? "保存のたびにこのフォルダへ控えを書きます" : "フォルダを選ぶと、保存のたびに控えを書きます");
   }
@@ -1610,6 +1692,7 @@ async function saveLedgerPdf() {
 
 async function savePdfFile() {
   const patientName = report && report.patientName ? report.patientName.trim() : "";
+  const patientId = report && report.patientId ? report.patientId.trim() : "";
   if (!window.electronAPI || typeof window.electronAPI.savePdf !== "function") {
     renderPrint();
     await decodePrintImages();
@@ -1621,9 +1704,17 @@ async function savePdfFile() {
   let notice = "";
   let kind = "info";
   try {
-    const result = await window.electronAPI.savePdf(patientName);
+    const result = await window.electronAPI.savePdf({
+      patientId,
+      patientName,
+      syncFolderPath: readLocal(LS_SYNC_PDF_FOLDER),
+    });
     if (!result || result.canceled) return;
-    if (result.success) notice = "PDFを保存しました";
+    if (result.success) {
+      notice = result.syncWarning
+        ? `PDFを保存しました。連携フォルダには残せませんでした（${result.syncWarning}）`
+        : "PDFを保存しました";
+    }
     else {
       notice = result.message || "PDFを保存できませんでした。";
       kind = "error";
@@ -1681,6 +1772,9 @@ function bindEvents() {
       else if (action === "save-pdf") savePdfFile();
       else if (action === "new-from-patient") createSeparateFromPatient();
       else if (action === "apply-measures") applyMeasuresToAll();
+      else if (action === "pick-sync-pdf") chooseSyncPdfFolder();
+      else if (action === "reset-sync-pdf") resetSyncPdfFolder();
+      else if (action === "open-sync-pdf") openSyncPdfFolder();
       else if (action === "pick-backup") chooseBackupFolder();
       else if (action === "clear-backup") clearBackupFolder();
       else if (action === "protocol-sample") runProtocolSample();
@@ -2048,6 +2142,8 @@ async function init() {
   buildChoices();
   buildMeasureFields();
   renderBackupSettings();
+  renderSyncPdfSettings();
+  loadDefaultSyncPdfFolder();
   bindEvents();
   const query = await readLaunchQuery();
   if (readQuery()) {

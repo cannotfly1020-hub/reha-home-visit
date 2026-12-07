@@ -16,8 +16,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
   printReport() {
     return ipcRenderer.invoke("print-report");
   },
-  savePdf(patientName) {
-    return ipcRenderer.invoke("save-pdf", patientName);
+  savePdf(payload) {
+    return ipcRenderer.invoke("save-pdf", payload);
+  },
+  getDefaultSyncPdfFolder() {
+    return ipcRenderer.invoke("get-default-sync-pdf-folder");
+  },
+  selectSyncPdfFolder() {
+    return ipcRenderer.invoke("select-sync-pdf-folder");
+  },
+  openSyncPdfFolder(folder) {
+    return ipcRenderer.invoke("open-sync-pdf-folder", folder);
   },
   saveLedgerPdf(meta) {
     return ipcRenderer.invoke("save-ledger-pdf", meta);

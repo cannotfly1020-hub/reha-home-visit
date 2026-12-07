@@ -263,6 +263,13 @@ test("PDF保存ダイアログと印刷用CSS", async () => {
   assert.equal(buildPdfFilename("   ", "20261207"), "家屋調査報告書_20261207.pdf");
   assert.equal(buildPdfFilename("", "20261207"), "家屋調査報告書_20261207.pdf");
 
+  const buildSyncPdfFilename = functionFromMain("buildSyncPdfFilename");
+  assert.equal(buildSyncPdfFilename(" P001 ", "田中 太郎", "20261207"), "P001_田中太郎様_家屋調査報告書.pdf");
+  assert.equal(buildSyncPdfFilename("P/001", "田中　太郎", "20261207"), "P001_田中太郎様_家屋調査報告書.pdf");
+  assert.equal(buildSyncPdfFilename("", "田中 太郎", "20261207"), "田中太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(buildSyncPdfFilename("", "   ", "20261207"), "家屋調査報告書_20261207.pdf");
+  assert.equal(buildSyncPdfFilename(`P\x01001`, "田中.", "20261207"), "P001_田中様_家屋調査報告書.pdf");
+
   const css = read("css/print.css");
   const printMedia = css.slice(css.indexOf("@media print"));
   assert.match(css, /@page\s*\{[^}]*size:\s*A4 portrait;/s);
@@ -278,12 +285,20 @@ test("PDF保存ダイアログと印刷用CSS", async () => {
   const html = read("index.html");
   assert.match(app, /img\.complete/);
   assert.match(app, /\.decode\(/);
-  assert.match(app, /savePdf\(patientName\)/);
+  assert.match(app, /savePdf\(\{/);
+  assert.match(app, /syncFolderPath/);
   assert.match(app, /PDFを保存しました/);
   assert.match(app, /印刷ダイアログで『PDFに保存』を選択してください/);
   assert.match(html, /data-app="save-pdf"/);
   assert.match(html, /data-app="print"/);
-  assert.match(preload, /savePdf\(patientName\)/);
+  assert.match(preload, /savePdf\(payload\)/);
+  assert.match(preload, /selectSyncPdfFolder/);
+  assert.match(preload, /openSyncPdfFolder/);
+  assert.match(html, /連携PDFフォルダを変更/);
+  assert.match(html, /初期フォルダに戻す/);
+  assert.match(html, /フォルダを開く/);
+  assert.match(main, /家屋調査報告書PDF/);
+  assert.match(main, /mkdirSync\(folder,\s*\{\s*recursive:\s*true\s*\}\)/);
   assert.match(preload, /invoke\("save-pdf"/);
   assert.match(main, /ipcMain\.handle\("save-pdf"/);
   assert.match(main, /showSaveDialog/);

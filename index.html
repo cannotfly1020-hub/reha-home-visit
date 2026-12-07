@@ -236,6 +236,24 @@
             </div>
           </section>
           <section>
+            <h3>業務管理アプリ連携（PDF自動同期）</h3>
+            <p id="sync-pdf-browser-note" class="hint">
+              ブラウザで開いているときは、連携フォルダへ自動では書き出せません。インストールしたアプリの「📄 PDF保存」を使ってください。
+            </p>
+            <div id="sync-pdf-desktop" hidden>
+              <p class="hint">
+                「📄 PDF保存」で選んだPDFと同じ内容を、このフォルダにも残します。業務管理アプリはこのフォルダを見て、作成済みかどうかを判定できます。
+              </p>
+              <p class="settings-line">連携PDF保存先：<span id="sync-pdf-path">読み込み中</span></p>
+              <div class="settings-actions">
+                <button type="button" class="btn btn-secondary" data-app="pick-sync-pdf">📂 連携PDFフォルダを変更</button>
+                <button type="button" class="btn btn-secondary" data-app="reset-sync-pdf">🔄 初期フォルダに戻す</button>
+                <button type="button" class="btn btn-secondary" data-app="open-sync-pdf">📁 フォルダを開く</button>
+              </div>
+              <p id="sync-pdf-status" class="settings-status" data-state="idle">初期フォルダを使います。</p>
+            </div>
+          </section>
+          <section>
             <h3>業務管理アプリ連携</h3>
             <p class="hint">
               業務管理アプリから次のアドレスで起動すると、同じ患者ID（IDが空のときは氏名）の保存済み報告書を開きます。まだ無いときだけ、新しい報告書を作ります。別の調査として残すときは「この患者情報で別データとして新規作成」を使います。

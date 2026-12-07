@@ -32,6 +32,8 @@ function normalizePatient(raw) {
     const text = cleanField(raw[key]);
     if (text) data[key] = text;
   }
+  const autoPrint = cleanField(raw.autoPrint);
+  if (autoPrint) data.autoPrint = autoPrint;
   return Object.keys(data).length ? data : null;
 }
 
@@ -91,6 +93,8 @@ function parseProtocolUrl(raw) {
     const text = cleanField(url.searchParams.get(key));
     if (text) data[key] = text;
   }
+  const autoPrint = cleanField(url.searchParams.get("autoPrint"));
+  if (autoPrint) data.autoPrint = autoPrint;
   return Object.keys(data).length ? data : null;
 }
 
@@ -120,7 +124,7 @@ function parseArgv(argv) {
       Object.assign(data, parsePatientDataValue(value) || {});
       continue;
     }
-    if (!PATIENT_KEYS.includes(key)) continue;
+    if (!PATIENT_KEYS.includes(key) && key !== "autoPrint") continue;
     const text = cleanField(value);
     if (text) data[key] = text;
   }
@@ -193,6 +197,13 @@ function buildMenu() {
   template.push({
     label: "ファイル",
     submenu: [
+      {
+        label: "現場調査票",
+        click: () => {
+          if (!mainWindow || mainWindow.isDestroyed()) return;
+          mainWindow.webContents.executeJavaScript("document.querySelector('#btn-print-field-sheet')?.click()");
+        },
+      },
       {
         label: "印刷",
         accelerator: "CmdOrCtrl+P",

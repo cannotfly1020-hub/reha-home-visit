@@ -315,3 +315,56 @@ test("PDF保存ダイアログと印刷用CSS", async () => {
   assert.match(main, /canceled:\s*true/);
   assert.match(main, /success:\s*true,\s*filePath/);
 });
+
+test("現場調査票は入力済みを印字し、空欄は測定ボックスのまま残す", async () => {
+  const { buildFieldSheetHtml } = await load("js/field-sheet-print.js");
+  const { emptyMeasurements } = await load("js/templates.js");
+  const measurements = emptyMeasurements();
+  measurements.entrance.step = "18";
+  measurements.entrance.doorType = "引き戸";
+  measurements.entrance.width = "";
+  const html = buildFieldSheetHtml({
+    surveyDate: "2026-12-07",
+    patientId: "P001",
+    patientName: "田中 太郎",
+    patientKana: "タナカ タロウ",
+    diseaseName: "右大腿骨頸部骨折",
+    careLevel: "要介護2",
+    careLevelNote: "",
+    admissionDate: "2026-09-01",
+    therapistRole: "理学療法士",
+    therapistName: "佐藤 花子",
+    participants: ["本人"],
+    participantNote: "",
+    measurements,
+    housingProposal: "縦手すり",
+    rehabFindings: "",
+  });
+  assert.match(html, /家屋調査 現場調査票（実測メモ）/);
+  assert.match(html, /伊藤内科医院 リハビリテーション部/);
+  assert.match(html, /田中 太郎 様/);
+  assert.match(html, /上がり框段差<\/span><span class="fs-box is-filled">18<\/span>/);
+  assert.match(html, /有効幅<\/span><span class="fs-box"><\/span><span class="fs-unit">cm<\/span>/);
+  assert.match(html, /<span class="fs-chip is-on">引き戸<\/span>/);
+  assert.match(html, /<span class="fs-chip">開き戸<\/span>/);
+  assert.match(html, /<span class="fs-person is-on">本人<\/span>/);
+  assert.match(html, /<span class="fs-person">ケアマネジャー<\/span>/);
+  assert.match(html, /階段・キッチン・洗面・その他/);
+  assert.match(html, /住宅改修・福祉用具の現場メモ/);
+  assert.match(html, /縦手すり/);
+
+  const app = read("js/app.js");
+  const main = read("main.js");
+  const htmlFile = read("index.html");
+  const css = read("css/print.css");
+  assert.match(htmlFile, /id="btn-print-field-sheet"/);
+  assert.match(htmlFile, /現場持ち出し用の手書き調査票（A4縦1枚）を印刷/);
+  assert.match(app, /autoPrint === "fieldSheet"/);
+  assert.match(app, /duplicate && !printSheet/);
+  assert.match(app, /preparePrintSurface\(\)/);
+  assert.match(main, /autoPrint/);
+  assert.match(main, /現場調査票/);
+  assert.match(css, /@page fieldsheet\s*\{[^}]*margin:\s*7mm 9mm;/s);
+  assert.match(css, /print-color-adjust:\s*exact/);
+  assert.doesNotMatch(css, /\.print-host[^{]*\{[^}]*display:\s*none/);
+});

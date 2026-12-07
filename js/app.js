@@ -3,6 +3,7 @@ import { compressImageFiles } from "./image-processor.js";
 import { createCanvasMarker } from "./canvas-marker.js";
 import { createCropper } from "./cropper.js";
 import { normalizePhoto } from "./photo-model.js";
+import { buildFieldSheetHtml } from "./field-sheet-print.js";
 import { fillBlankIdentity, matchPatientReports } from "./report-link.js";
 import {
   CARE_LEVELS,
@@ -801,6 +802,11 @@ function readQuery() {
       any = true;
     }
   }
+  const autoPrint = params.get("autoPrint");
+  if (autoPrint != null && autoPrint.trim()) {
+    query.autoPrint = autoPrint.trim();
+    any = true;
+  }
   return any ? query : null;
 }
 
@@ -1489,6 +1495,7 @@ function setPreviewMode(on) {
 }
 
 function renderPrint() {
+  printRoot.classList.remove("is-field-sheet");
   if (!report) return;
   const blocks = [];
   if (!report.patientName.trim()) {
@@ -1632,8 +1639,8 @@ async function decodePrintImages() {
   await Promise.all(images.map((img) => waitForPrintImage(img)));
 }
 
-async function preparePrintSurface() {
-  renderPrint();
+async function preparePrintSurface(paint = renderPrint) {
+  paint();
   document.body.classList.add("is-pdf-capture");
   if ("inert" in printRoot) printRoot.inert = false;
   printRoot.setAttribute("aria-hidden", "false");
@@ -1729,6 +1736,39 @@ async function savePdfFile() {
   if (notice) toast(notice, kind);
 }
 
+function paintFieldSheet() {
+  printRoot.classList.add("is-field-sheet");
+  printRoot.innerHTML = buildFieldSheetHtml(report);
+  const previewing = document.body.classList.contains("print-preview");
+  printRoot.setAttribute("aria-hidden", previewing ? "false" : "true");
+  if ("inert" in printRoot) printRoot.inert = !previewing;
+}
+
+async function printFieldSheet() {
+  if (!report) return;
+  if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
+    const restore = await preparePrintSurface(paintFieldSheet);
+    let failed = false;
+    try {
+      const result = await window.electronAPI.printReport();
+      failed = Boolean(result && result.ok === false && !result.cancelled && result.message);
+    } catch {
+      failed = true;
+    } finally {
+      restore();
+      renderPrint();
+    }
+    if (failed) toast("現場調査票を印刷できませんでした。", "error");
+    return;
+  }
+  paintFieldSheet();
+  if ("inert" in printRoot) printRoot.inert = false;
+  printRoot.setAttribute("aria-hidden", "false");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  window.addEventListener("afterprint", () => renderPrint(), { once: true });
+  window.print();
+}
+
 async function doPrint() {
   if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
     const restore = await preparePrintSurface();
@@ -1768,6 +1808,7 @@ function bindEvents() {
       else if (action === "export") exportBackup();
       else if (action === "import") importInput.click();
       else if (action === "preview") setPreviewMode(!document.body.classList.contains("print-preview"));
+      else if (action === "field-sheet") printFieldSheet();
       else if (action === "print") doPrint();
       else if (action === "save-pdf") savePdfFile();
       else if (action === "new-from-patient") createSeparateFromPatient();
@@ -2002,6 +2043,10 @@ function queryFromObject(source) {
     query[key] = text;
     any = true;
   }
+  if (typeof source.autoPrint === "string" && source.autoPrint.trim()) {
+    query.autoPrint = source.autoPrint.trim();
+    any = true;
+  }
   return any ? query : null;
 }
 
@@ -2037,41 +2082,50 @@ async function findLinkedReport(query) {
   return matchPatientReports(rows, query);
 }
 
+function wantsFieldSheet(query) {
+  return Boolean(query && query.autoPrint === "fieldSheet");
+}
+
 async function openLinkedReport(query) {
   if (!query) return;
   const key = queryKey(query);
-  if (report && sameLaunchPatient(report, query) && key === lastLaunchKey) return;
-  const ok = await flushSave();
-  if (ok === false) return;
-  let existing = null;
-  try {
-    existing = await findLinkedReport(query);
-  } catch {
-    existing = null;
-  }
-  if (existing) {
-    const next = normalizeReport(existing);
-    const filled = fillBlankIdentity(next, query);
-    applyReport(next, { persisted: !filled });
-    renderPrint();
-    if (filled) {
-      markDirty();
-      toast("保存済みの報告書を開き、空欄を補いました。");
-    } else {
-      toast("保存済みの報告書を開きました。");
+  const printSheet = wantsFieldSheet(query);
+  const duplicate = Boolean(report && sameLaunchPatient(report, query) && key === lastLaunchKey);
+  if (duplicate && !printSheet) return;
+  if (!duplicate) {
+    const ok = await flushSave();
+    if (ok === false) return;
+    let existing = null;
+    try {
+      existing = await findLinkedReport(query);
+    } catch {
+      existing = null;
     }
-    lastLaunchKey = key;
-    return;
+    if (existing) {
+      const next = normalizeReport(existing);
+      const filled = fillBlankIdentity(next, query);
+      applyReport(next, { persisted: !filled });
+      renderPrint();
+      if (filled) {
+        markDirty();
+        toast("保存済みの報告書を開き、空欄を補いました。");
+      } else {
+        toast("保存済みの報告書を開きました。");
+      }
+      lastLaunchKey = key;
+    } else {
+      lastLaunchKey = key;
+      const next = createNewReport();
+      const linked = applyQuery(next, query);
+      applyReport(next, { persisted: false });
+      renderPrint();
+      if (linked) {
+        markDirty();
+        toast("連携された患者情報を入力しました。");
+      }
+    }
   }
-  lastLaunchKey = key;
-  const next = createNewReport();
-  const linked = applyQuery(next, query);
-  applyReport(next, { persisted: false });
-  renderPrint();
-  if (linked) {
-    markDirty();
-    toast("連携された患者情報を入力しました。");
-  }
+  if (printSheet) await printFieldSheet();
 }
 
 async function createSeparateFromPatient() {
@@ -2158,6 +2212,7 @@ async function init() {
     applyQuery(next, query);
     applyReport(next, { persisted: false });
     renderPrint();
+    if (wantsFieldSheet(query)) await printFieldSheet();
     finishLaunch(query);
     toast("この環境では報告書を保存できません。印刷はできます。", "error");
     const boot = document.getElementById("boot-error");

@@ -152,7 +152,7 @@ export function buildFieldSheetHtml(report) {
     row(
       "6）",
       "トイレ",
-      `<p>① ドアの種類：${doorKind("")}／④ その他（${blank()}）</p><p>② ${chip("和式", toiletType === "和式")}<span class="fs-dot">・</span>${chip("洋式", toiletType === "洋式")}<span class="fs-dot">・</span>${chip("簡易洋式", toiletType === "簡易洋式")}（便座高 ${cm(seat)}）／③ 入口の段差（${stepPair("")}）</p>`,
+      `<p>① ドアの種類：${doorKind("")}／④ その他（${blank()}）</p><p>② ${chip("和式", toiletType === "和式")}<span class="fs-dot">・</span>${chip("洋式", toiletType === "洋式")}<span class="fs-dot">・</span>${chip("簡易洋式", toiletType === "簡易洋式")}（便座高 ${cm(seat)}）</p><p>③ 入口の段差（${stepPair("")}）</p>`,
     ),
     row("7）", "洗面台", `<p>① 洗面までの高さ ${cm("")}／幅 ${cm("")}／② その他（${blank(true)}）</p>`),
     row(
@@ -172,15 +172,15 @@ export function buildFieldSheetHtml(report) {
       <h1>訪問調査表</h1>
     </header>
     <section class="fs-identity">
-      <p><span class="fs-k">氏名</span>${name ? `<b>${esc(name)} 様</b>` : blank(true)}${patientId ? `<span class="fs-id">ID ${esc(patientId)}</span>` : ""}</p>
+      <p><span class="fs-k">氏名</span>${name ? `<b class="fs-name">${esc(name)} 様</b>` : blank(true)}${patientId ? `<span class="fs-id">ID ${esc(patientId)}</span>` : ""}</p>
       <p><span class="fs-k">訪問日</span>${visitDate(source.surveyDate)}</p>
       <p class="fs-careline"><span class="fs-k">要介護度</span>${careChips(source.careLevel)}</p>
       <p><span class="fs-k">疾患名</span>${text(source.diseaseName) ? `<b>${esc(text(source.diseaseName))}</b>` : blank(true)}</p>
     </section>
     <section class="fs-life">
       <div class="fs-split">
-        <p><span class="fs-k">主介護者</span>（${yesNo("")}）続柄：${blank()}／${dots([{ label: "1.常に在宅している", on: false }, { label: "2.必要に応じている", on: false }, { label: "3.いない", on: false }])}</p>
-        <p><span class="fs-k">他介護者</span>（${yesNo("")}）続柄：${blank()}／${dots([{ label: "1.常に在宅している", on: false }, { label: "2.必要に応じている", on: false }, { label: "3.いない", on: false }])}</p>
+        <p><span class="fs-k">主介護者</span>（${yesNo("")}）続柄：${blank()}／${dots([{ label: "1.常に在宅", on: false }, { label: "2.必要時", on: false }, { label: "3.不在", on: false }])}</p>
+        <p><span class="fs-k">他介護者</span>（${yesNo("")}）続柄：${blank()}／${dots([{ label: "1.常に在宅", on: false }, { label: "2.必要時", on: false }, { label: "3.不在", on: false }])}</p>
       </div>
       <div class="fs-move">
         <span class="fs-k">移動方法</span>
@@ -191,10 +191,10 @@ export function buildFieldSheetHtml(report) {
       </div>
     </section>
     <section class="fs-house">
-      <p>1.居住について a.持ち家【① ${chip("一戸建て", false)} ② ${chip("マンション", false)}／${blank()}階、エレベーター（${yesNo("")}）】</p>
-      <p>b.借家【① ${chip("一戸建て", false)} ② ${chip("マンション", false)} ③ ${chip("アパート・県営・市営", false)}／${blank()}階、エレベーター（${yesNo("")}）】</p>
-      <p>2.住宅改修の有無：${yesNo("")}（場所：${blank(true)}）</p>
-      <p>3.生活するうえで特に問題となるような場所：（${blank(true)}）</p>
+      <p><b>1.居住について</b> a.持ち家【① ${chip("一戸建て", false)} ② ${chip("マンション", false)}／${blank()}階、EV（${yesNo("")}）】</p>
+      <p>b.借家【① ${chip("一戸建て", false)} ② ${chip("マンション", false)} ③ ${chip("アパート・県営・市営", false)}／${blank()}階、EV（${yesNo("")}）】</p>
+      <p><b>2.住宅改修の有無</b>：${yesNo("")}（場所：${blank(true)}）</p>
+      <p><b>3.生活するうえで特に問題となるような場所</b>：（${blank(true)}）</p>
     </section>
     <div class="fs-places">${places}</div>
     <footer class="fs-foot">

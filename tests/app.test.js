@@ -371,7 +371,8 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
   assert.match(html, /住宅改修の有無/);
   assert.match(html, /生活するうえで特に問題となるような場所/);
   assert.match(html, /本人・家族の希望/);
-  assert.match(html, /訪問者サイン<b>理学療法士　佐藤 花子<\/b>/);
+  assert.match(html, /訪問者サイン<span class="fs-write is-wide"><\/span>/);
+  assert.doesNotMatch(html, /佐藤 花子|理学療法士/);
   assert.match(html, /class="fs-clinic">伊藤内科医院 リハビリテーション部/);
   assert.match(html, /border-radius: 3px|fs-box/);
 

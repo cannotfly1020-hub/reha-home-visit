@@ -111,9 +111,6 @@ export function buildFieldSheetHtml(report) {
   const source = report && typeof report === "object" ? report : {};
   const name = text(source.patientName);
   const patientId = text(source.patientId);
-  const role = text(source.therapistRole);
-  const therapist = text(source.therapistName);
-  const sign = [role, therapist].filter(Boolean).join("　");
   const door = measure(source, "entrance", "doorType");
   const step = measure(source, "entrance", "step");
   const width = measure(source, "entrance", "width");
@@ -203,7 +200,7 @@ export function buildFieldSheetHtml(report) {
         <div class="fs-ruled"></div>
       </section>
       <div class="fs-signline">
-        <p>訪問者サイン${sign ? `<b>${esc(sign)}</b>` : blank(true)}</p>
+        <p>訪問者サイン${blank(true)}</p>
         <p class="fs-clinic">${esc(CLINIC.name)} ${esc(CLINIC.department)}</p>
       </div>
     </footer>

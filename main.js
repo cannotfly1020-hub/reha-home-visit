@@ -24,24 +24,25 @@ function backupManager() {
 }
 
 let mainWindow = null;
-const launchPayloadBox = { payload: null };
+const launchQueue = [];
 
 function claimLaunchPayload(box) {
-  if (!box || typeof box !== "object") return null;
-  const payload = box.payload == null ? null : box.payload;
-  box.payload = null;
-  return payload;
+  if (!box || typeof box !== "object" || !Array.isArray(box.queue) || !box.queue.length) return null;
+  const items = box.queue.splice(0, box.queue.length);
+  return items.length === 1 ? items[0] : items;
 }
 
 function stageLaunchPayload(data) {
-  launchPayloadBox.payload = data || null;
+  if (!data || Array.isArray(data)) return;
+  launchQueue.push(data);
 }
 
 function takeLaunchPayload() {
-  return claimLaunchPayload(launchPayloadBox);
+  return claimLaunchPayload({ queue: launchQueue });
 }
 
 function registerProtocol() {
+  if (process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR) return;
   try {
     if (process.defaultApp && process.argv.length >= 2) {
       app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
@@ -210,9 +211,9 @@ function createWindow() {
 
   mainWindow.webContents.on("did-finish-load", () => {
     const data = takeLaunchPayload();
-    if (data && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("patient-data-received", data);
-    }
+    const batch = !data ? [] : Array.isArray(data) ? data : [data];
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    for (const item of batch) mainWindow.webContents.send("patient-data-received", item);
   });
 
   mainWindow.on("closed", () => {
@@ -242,50 +243,61 @@ function localCompactStamp(date = new Date()) {
   return `${date.getFullYear()}${month}${day}`;
 }
 
-function buildPdfFilename(patientName, stamp) {
-  const safe = String(patientName || "")
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
-    .replace(/[\s.]+$/g, "")
-    .trim();
-  const day = String(stamp || "")
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
-    .trim();
-  if (!safe) return `家屋調査報告書_${day}.pdf`;
-  return `${safe}様_家屋調査報告書_${day}.pdf`;
-}
-
-function buildSyncPdfFilename(patientId, patientName, stamp) {
-  const id = String(patientId || "")
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
-    .replace(/[\s.]+$/g, "")
-    .trim();
-  const name = String(patientName || "")
+function syncPdfFilename(patientId, patientName, stamp) {
+  const clean = (value) => String(value || "")
     .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
     .replace(/[ \u3000\t\n\r\f\v]/g, "")
     .replace(/[\s.]+$/g, "")
     .trim();
-  const day = String(stamp || "")
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
-    .trim();
-  if (id) {
-    return name ? `${id}_${name}様_家屋調査報告書.pdf` : `${id}_家屋調査報告書.pdf`;
-  }
+  const id = clean(patientId);
+  const name = clean(patientName);
+  const day = clean(stamp);
+  if (id) return name ? `${id}_${name}様_家屋調査報告書.pdf` : `${id}_家屋調査報告書.pdf`;
   if (!name) return `家屋調査報告書_${day}.pdf`;
   return `${name}様_家屋調査報告書_${day}.pdf`;
 }
 
-const SYNC_PDF_DIR_NAME = "家屋調査報告書PDF";
+function buildPdfFilename(patientName, stamp) {
+  return syncPdfFilename("", patientName, stamp);
+}
 
-function defaultSyncPdfFolder() {
+function buildSyncPdfFilename(patientId, patientName, stamp) {
+  return syncPdfFilename(patientId, patientName, stamp);
+}
+
+function ledgerPdfFilename(patientId, patientName, stamp) {
+  return syncPdfFilename(patientId, patientName, stamp || localCompactStamp());
+}
+
+const SYNC_PDF_DIR_NAME = "RehaHomeVisitReports";
+
+function syncFolderResolution(requested) {
+  const custom = typeof requested === "string" ? requested.trim() : "";
+  if (custom) return { folder: custom, fallback: false };
+  let documents = "";
+  try {
+    documents = app.getPath("documents");
+  } catch {
+    documents = "";
+  }
   const base = pdfSaveDirectory();
-  if (!base) return SYNC_PDF_DIR_NAME;
-  return path.join(base, SYNC_PDF_DIR_NAME);
+  const folder = base ? path.join(base, SYNC_PDF_DIR_NAME) : SYNC_PDF_DIR_NAME;
+  const documentsUsable = Boolean(documents && canUseDirectory(documents));
+  return { folder, fallback: !documentsUsable };
 }
 
 function resolveSyncPdfFolder(requested) {
-  const custom = typeof requested === "string" ? requested.trim() : "";
-  if (custom) return custom;
-  return defaultSyncPdfFolder();
+  return syncFolderResolution(requested).folder;
+}
+
+async function writeSyncPdf(pdfBuffer, patientId, patientName, syncFolderPath) {
+  const resolved = syncFolderResolution(syncFolderPath);
+  const dir = resolveSyncPdfFolder(syncFolderPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const syncFile = fileInsideFolder(dir, syncPdfFilename(patientId, patientName, localCompactStamp()));
+  if (!syncFile) throw new Error("連携PDFのファイル名を確認してください。");
+  await fs.promises.writeFile(syncFile, pdfBuffer);
+  return { syncFilePath: syncFile, syncFolderPath: dir, fallback: resolved.fallback };
 }
 
 function readSavePdfRequest(payload) {
@@ -300,14 +312,6 @@ function readSavePdfRequest(payload) {
     patientName: typeof payload.patientName === "string" ? payload.patientName : "",
     syncFolderPath: typeof payload.syncFolderPath === "string" ? payload.syncFolderPath : "",
   };
-}
-
-function ledgerPdfFilename(patientId, patientName) {
-  const clean = (value) => String(value || "").replace(/[\\/:*?"<>|]/g, "").trim();
-  const id = clean(patientId);
-  const name = clean(patientName) || "氏名未入力";
-  if (id) return `${id}_${name}_家屋調査報告書.pdf`;
-  return `${name}_家屋調査報告書.pdf`;
 }
 
 function canUseDirectory(dir) {
@@ -528,7 +532,8 @@ ipcMain.handle("open-auto-backup-folder", async () => {
 });
 
 ipcMain.handle("get-default-sync-pdf-folder", () => {
-  return { path: defaultSyncPdfFolder() };
+  const resolved = syncFolderResolution("");
+  return { path: resolved.folder, fallback: resolved.fallback };
 });
 
 ipcMain.handle("select-sync-pdf-folder", async () => {
@@ -569,17 +574,6 @@ ipcMain.handle("save-pdf", async (event, payload) => {
   }
   const request = readSavePdfRequest(payload);
   try {
-    const filename = buildPdfFilename(request.patientName, localCompactStamp());
-    const directory = pdfSaveDirectory();
-    if (parent.isMinimized()) parent.restore();
-    parent.show();
-    parent.focus();
-    const picked = await dialog.showSaveDialog(parent, {
-      title: "PDFとして保存",
-      defaultPath: directory ? path.join(directory, filename) : filename,
-      filters: [{ name: "PDFファイル", extensions: ["pdf"] }],
-    });
-    if (picked.canceled || !picked.filePath) return { canceled: true };
     const pdfBuffer = await event.sender.printToPDF({
       printBackground: true,
       pageSize: "A4",
@@ -590,19 +584,34 @@ ipcMain.handle("save-pdf", async (event, payload) => {
     if (!pdfBuffer || !pdfBuffer.length) {
       return { success: false, message: "PDFが空でした。報告書の内容を確認して、もう一度保存してください。" };
     }
-    await fs.promises.writeFile(picked.filePath, pdfBuffer);
+    let syncFilePath = "";
+    let syncFolderPath = "";
+    let fallback = false;
     let syncWarning = "";
     try {
-      const folder = resolveSyncPdfFolder(request.syncFolderPath);
-      fs.mkdirSync(folder, { recursive: true });
-      const syncName = buildSyncPdfFilename(request.patientId, request.patientName, localCompactStamp());
-      const syncFile = fileInsideFolder(folder, syncName);
-      if (!syncFile) throw new Error("連携PDFのファイル名を確認してください。");
-      await fs.promises.writeFile(syncFile, pdfBuffer);
+      const written = await writeSyncPdf(pdfBuffer, request.patientId, request.patientName, request.syncFolderPath);
+      syncFilePath = written.syncFilePath;
+      syncFolderPath = written.syncFolderPath;
+      fallback = written.fallback;
     } catch (error) {
       syncWarning = error && error.message ? String(error.message) : "連携フォルダへ書き出せませんでした。";
     }
-    return { success: true, filePath: picked.filePath, syncWarning };
+    const filename = syncPdfFilename(request.patientId, request.patientName, localCompactStamp());
+    const directory = pdfSaveDirectory();
+    if (parent.isMinimized()) parent.restore();
+    parent.show();
+    parent.focus();
+    const picked = await dialog.showSaveDialog(parent, {
+      title: "別の場所にも名前を付けて保存（キャンセルで連携保存のみ完了）",
+      defaultPath: directory ? path.join(directory, filename) : filename,
+      filters: [{ name: "PDFファイル", extensions: ["pdf"] }],
+    });
+    if (picked.canceled || !picked.filePath) {
+      if (syncFilePath) return { success: true, syncOnly: true, syncFilePath, syncFolderPath, fallback };
+      return { success: false, message: syncWarning || "連携フォルダへ書き出せませんでした。" };
+    }
+    await fs.promises.writeFile(picked.filePath, pdfBuffer);
+    return { success: true, filePath: picked.filePath, syncFilePath, syncFolderPath, fallback, syncWarning };
   } catch (error) {
     const message = error && error.message ? String(error.message) : "PDFを保存できませんでした。";
     return { success: false, message };
@@ -613,19 +622,14 @@ ipcMain.handle("save-ledger-pdf", async (event, meta) => {
   try {
     const patientId = meta && typeof meta.patientId === "string" ? meta.patientId : "";
     const patientName = meta && typeof meta.patientName === "string" ? meta.patientName : "";
-    const filename = ledgerPdfFilename(patientId, patientName);
-    const dir = path.join(app.getPath("documents"), "RehaHomeVisitReports");
-    fs.mkdirSync(dir, { recursive: true });
-    const filePath = fileInsideFolder(dir, filename);
-    if (!filePath) return { ok: false, message: "PDFのファイル名を確認してください。" };
     const pdf = await event.sender.printToPDF({
       pageSize: "A4",
       printBackground: true,
       preferCSSPageSize: true,
       landscape: false,
     });
-    await fs.promises.writeFile(filePath, pdf);
-    return { ok: true };
+    const written = await writeSyncPdf(pdf, patientId, patientName, "");
+    return { ok: true, syncFilePath: written.syncFilePath, syncFolderPath: written.syncFolderPath, fallback: written.fallback };
   } catch {
     return { ok: false, message: "PDFを出力できませんでした。" };
   }
@@ -650,9 +654,13 @@ if (!gotLock) {
   registerProtocol();
 
   app.on("second-instance", (_event, argv) => {
-    focusMainWindow();
     launchParams()
-      .then((api) => deliverPatientData(api.parseArgv(argv)))
+      .then((api) => {
+        const data = api.parseArgv(argv);
+        if (!data) return null;
+        focusMainWindow();
+        return deliverPatientData(data);
+      })
       .catch((error) => {
         console.error(error && error.message ? error.message : "launch parse failed");
       });
@@ -671,7 +679,20 @@ if (!gotLock) {
   app.whenReady().then(() => {
     launchParams()
       .then((api) => {
-        stageLaunchPayload(api.mergePatient(takeLaunchPayload(), api.parseArgv(process.argv)));
+        const taken = takeLaunchPayload();
+        const staged = !taken ? [] : Array.isArray(taken) ? taken : [taken];
+        const fromArgv = api.parseArgv(process.argv);
+        if (!staged.length) {
+          stageLaunchPayload(fromArgv);
+          return;
+        }
+        if (staged.length === 1) {
+          stageLaunchPayload(api.mergePatient(staged[0], fromArgv));
+          return;
+        }
+        for (const item of staged) stageLaunchPayload(item);
+        const signature = JSON.stringify(fromArgv || null);
+        if (fromArgv && !staged.some((item) => JSON.stringify(item) === signature)) stageLaunchPayload(fromArgv);
       })
       .catch((error) => {
         console.error(error && error.message ? error.message : "launch parse failed");

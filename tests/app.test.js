@@ -280,9 +280,9 @@ test("同じ患者の既存報告書を優先し、PDF名は患者ごとに1つ"
   assert.equal(filled.therapistName, "担当");
   assert.equal(fillBlankIdentity(filled, { patientName: "上書きしない", careType: "要介護3" }), false);
 
-  assert.equal(ledgerPdfFilename("P/1:2", '山田*太郎'), "P12_山田太郎_家屋調査報告書.pdf");
-  assert.equal(ledgerPdfFilename("", "佐藤"), "佐藤_家屋調査報告書.pdf");
-  assert.equal(ledgerPdfFilename("", ""), "氏名未入力_家屋調査報告書.pdf");
+  assert.equal(ledgerPdfFilename("P/1:2", "山田*太郎"), "P12_山田太郎様_家屋調査報告書.pdf");
+  assert.equal(ledgerPdfFilename("", "佐藤", "20261207"), "佐藤様_家屋調査報告書_20261207.pdf");
+  assert.equal(ledgerPdfFilename("", "", "20261207"), "家屋調査報告書_20261207.pdf");
 
   const html = read("index.html");
   const main = read("main.js");
@@ -320,21 +320,20 @@ function functionFromMain(name) {
 }
 
 test("PDF保存ダイアログと印刷用CSS", async () => {
-  const buildPdfFilename = functionFromMain("buildPdfFilename");
-  assert.equal(buildPdfFilename("山田/太郎", "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
-  assert.equal(buildPdfFilename('山田*"太郎', "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
-  assert.equal(buildPdfFilename(`山\x01田.`, "20261207"), "山田様_家屋調査報告書_20261207.pdf");
-  assert.equal(buildPdfFilename("山田太郎. ", "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
-  assert.equal(buildPdfFilename("...", "20261207"), "家屋調査報告書_20261207.pdf");
-  assert.equal(buildPdfFilename("   ", "20261207"), "家屋調査報告書_20261207.pdf");
-  assert.equal(buildPdfFilename("", "20261207"), "家屋調査報告書_20261207.pdf");
-
-  const buildSyncPdfFilename = functionFromMain("buildSyncPdfFilename");
-  assert.equal(buildSyncPdfFilename(" P001 ", "田中 太郎", "20261207"), "P001_田中太郎様_家屋調査報告書.pdf");
-  assert.equal(buildSyncPdfFilename("P/001", "田中　太郎", "20261207"), "P001_田中太郎様_家屋調査報告書.pdf");
-  assert.equal(buildSyncPdfFilename("", "田中 太郎", "20261207"), "田中太郎様_家屋調査報告書_20261207.pdf");
-  assert.equal(buildSyncPdfFilename("", "   ", "20261207"), "家屋調査報告書_20261207.pdf");
-  assert.equal(buildSyncPdfFilename(`P\x01001`, "田中.", "20261207"), "P001_田中様_家屋調査報告書.pdf");
+  const syncPdfFilename = functionFromMain("syncPdfFilename");
+  assert.equal(syncPdfFilename("", "山田/太郎", "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename("", '山田*"太郎', "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename("", `山\x01田.`, "20261207"), "山田様_家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename("", "山田太郎. ", "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename("", "...", "20261207"), "家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename("", "   ", "20261207"), "家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename("", "", "20261207"), "家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename(" P001 ", "田中 太郎", "20261207"), "P001_田中太郎様_家屋調査報告書.pdf");
+  assert.equal(syncPdfFilename("P/001", "田中　太郎", "20261207"), "P001_田中太郎様_家屋調査報告書.pdf");
+  assert.equal(syncPdfFilename("", "田中 太郎", "20261207"), "田中太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename("", "   ", "20261207"), "家屋調査報告書_20261207.pdf");
+  assert.equal(syncPdfFilename(`P\x01001`, "田中.", "20261207"), "P001_田中様_家屋調査報告書.pdf");
+  assert.equal(syncPdfFilename("P001", "", "20261207"), "P001_家屋調査報告書.pdf");
 
   const css = read("css/print.css");
   const printMedia = css.slice(css.indexOf("@media print"));
@@ -363,12 +362,15 @@ test("PDF保存ダイアログと印刷用CSS", async () => {
   assert.match(html, /連携PDFフォルダを変更/);
   assert.match(html, /初期フォルダに戻す/);
   assert.match(html, /フォルダを開く/);
-  assert.match(main, /家屋調査報告書PDF/);
-  assert.match(main, /mkdirSync\(folder,\s*\{\s*recursive:\s*true\s*\}\)/);
+  assert.match(main, /RehaHomeVisitReports/);
+  assert.doesNotMatch(main, /家屋調査報告書PDF/);
+  assert.match(main, /mkdirSync\(dir,\s*\{\s*recursive:\s*true\s*\}\)/);
   assert.match(preload, /invoke\("save-pdf"/);
   assert.match(main, /ipcMain\.handle\("save-pdf"/);
   assert.match(main, /showSaveDialog/);
-  assert.match(main, /title:\s*"PDFとして保存"/);
+  assert.match(main, /title:\s*"別の場所にも名前を付けて保存（キャンセルで連携保存のみ完了）"/);
+  assert.match(main, /syncOnly:\s*true/);
+  assert.match(read("js/print-dom-builder.js"), /業務管理連携フォルダへPDFを保存しました/);
   const savePdf = main.slice(main.indexOf('ipcMain.handle("save-pdf"'), main.indexOf('ipcMain.handle("save-ledger-pdf"'));
   assert.doesNotMatch(main, /import\(\s*["']\.\/js\/report-link\.js["']\s*\)/);
   assert.match(savePdf, /preferCSSPageSize:\s*false/);
@@ -555,7 +557,7 @@ test("コールドスタートの初期データは2経路でも現場調査票�
   const payload = { patientId: "P001", autoPrint: "fieldSheet" };
 
   function opensFor(order) {
-    const box = { payload: { ...payload } };
+    const box = { queue: [{ ...payload }] };
     let opens = 0;
     const open = (data) => {
       if (data && data.autoPrint === "fieldSheet") opens += 1;
@@ -593,6 +595,48 @@ test("コールドスタートの初期データは2経路でも現場調査票�
   assert.match(main, /get-initial-patient-data", \(\) => takeLaunchPayload\(\)/);
   assert.match(main, /if \(!pageReady\)/);
   assert.match(read("js/report-actions.js"), /skipDuplicateInitialLaunch\(query, queued\)/);
+});
+
+test("起動引数の引用符・大文字・分割と、職種の別名を患者情報として受け取る", async () => {
+  const { parseArgv, normalizeTherapistRole, resolveTherapistInfo } = await load("js/launch-params.js");
+  const quoted = parseArgv(['"reha-home-visit://open?patientId=P1&patientName=%E5%B1%B1%E7%94%B0"']);
+  assert.equal(quoted.patientId, "P1");
+  assert.equal(quoted.patientName, "山田");
+  assert.equal(parseArgv(["REHA-HOME-VISIT://open?patientId=P2"]).patientId, "P2");
+  assert.equal(parseArgv(["reha-home-visit:/open?patientId=P3"]).patientId, "P3");
+  const split = parseArgv(["reha-home-visit://open?patientId=P4", "&patientName=%E5%B1%B1%E7%94%B0%20%E5%A4%AA%E9%83%8E"]);
+  assert.equal(split.patientId, "P4");
+  assert.equal(split.patientName, "山田 太郎");
+  const spaced = parseArgv(["reha-home-visit://open?patientName=山田", "太郎&patientId=P5"]);
+  assert.equal(spaced.patientId, "P5");
+  assert.equal(spaced.patientName, "山田 太郎");
+
+  assert.equal(normalizeTherapistRole(" PT "), "理学療法士");
+  assert.equal(normalizeTherapistRole("pt"), "理学療法士");
+  assert.equal(normalizeTherapistRole("理学療法"), "理学療法士");
+  assert.equal(normalizeTherapistRole("理学療法士"), "理学療法士");
+  assert.equal(normalizeTherapistRole(" ot "), "作業療法士");
+  assert.equal(normalizeTherapistRole("作業療法"), "作業療法士");
+  assert.equal(normalizeTherapistRole("作業療法士"), "作業療法士");
+  assert.equal(normalizeTherapistRole("言語聴覚士"), "言語聴覚士");
+  assert.equal(normalizeTherapistRole("  "), "");
+  assert.deepEqual(resolveTherapistInfo({ therapistName: "URL 太郎", therapistRole: "PT" }, { therapistRole: "作業療法士" }), {
+    therapistName: "URL 太郎",
+    therapistRole: "理学療法士",
+  });
+
+  const main = read("main.js");
+  assert.match(main, /PORTABLE_EXECUTABLE_FILE/);
+  assert.match(main, /PORTABLE_EXECUTABLE_DIR/);
+  assert.match(main, /SYNC_PDF_DIR_NAME = "RehaHomeVisitReports"/);
+  const syncPdfFilename = functionFromMain("syncPdfFilename");
+  assert.equal(syncPdfFilename("P001", "田中 太郎", "20261207"), "P001_田中太郎様_家屋調査報告書.pdf");
+  assert.equal(syncPdfFilename("", "田中 太郎", "20261207"), "田中太郎様_家屋調査報告書_20261207.pdf");
+  assert.match(main, /return syncPdfFilename\(patientId, patientName, stamp \|\| localCompactStamp\(\)\)/);
+  const actions = read("js/report-actions.js");
+  assert.match(actions, /fillBlankIdentity\(next, query\)/);
+  assert.match(actions, /applyTherapistToReport\(next, query\)/);
+  assert.doesNotMatch(actions, /fillBlankIdentity\(next, query\) \|\| applyTherapistToReport/);
 });
 
 test("担当者の職種はURLの指定が優先され、氏名だけのときは保存済み職種を使わない", async () => {

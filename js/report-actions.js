@@ -2,8 +2,8 @@
 
 import { reportsForRestore } from "./backup-manager.js";
 import { launchSignature, skipDuplicateInitialLaunch } from "./launch-once.js";
-import { applyTherapistToReport } from "./launch-params.js";
-import { fillBlankIdentity, matchPatientReports } from "./report-link.js";
+import { applyTherapistToReport, normalizeTherapistRole } from "./launch-params.js";
+import { applyLatestPatientFields, fillBlankIdentity, matchPatientReports } from "./report-link.js";
 
 const LAUNCH_KEYS = [
   "patientId",
@@ -182,6 +182,23 @@ export function createReportActions(ctx) {
     return false;
   }
 
+  function applyLatestTherapist(report, query) {
+    if (!report || !query) return false;
+    let changed = false;
+    const name = String(query.therapistName || "").trim();
+    const role = normalizeTherapistRole(query.therapistRole);
+    const standard = role === "理学療法士" || role === "作業療法士" ? role : "";
+    if (name && report.therapistName !== name) {
+      report.therapistName = name;
+      changed = true;
+    }
+    if (standard && report.therapistRole !== standard) {
+      report.therapistRole = standard;
+      changed = true;
+    }
+    return changed;
+  }
+
   function wantsFieldSheet(query) {
     return Boolean(query && query.autoPrint === "fieldSheet");
   }
@@ -218,7 +235,11 @@ export function createReportActions(ctx) {
       }
       if (existing) {
         const next = ctx.normalizeReport(existing);
-        const filled = fillBlankIdentity(next, query) || applyTherapistToReport(next, query);
+        const patientUpdated = applyLatestPatientFields(next, query);
+        const identityFilled = fillBlankIdentity(next, query);
+        const therapistUpdated = applyLatestTherapist(next, query);
+        const therapistFilled = applyTherapistToReport(next, query);
+        const filled = patientUpdated || identityFilled || therapistUpdated || therapistFilled;
         ctx.applyReport(next, { persisted: !filled });
         ctx.renderPrint();
         if (filled) {
@@ -288,17 +309,23 @@ export function createReportActions(ctx) {
     queueLinkedReport(query);
   }
 
+  function queriesFromLaunchPayload(raw) {
+    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    return list.map((item) => ctx.queryFromObject(item)).filter(Boolean);
+  }
+
   async function readLaunchQuery() {
     const fromUrl = ctx.readQuery();
-    let fromElectron = null;
+    let items = [];
     if (window.electronAPI && typeof window.electronAPI.getInitialPatientData === "function") {
       try {
-        fromElectron = ctx.queryFromObject(await window.electronAPI.getInitialPatientData());
+        items = queriesFromLaunchPayload(await window.electronAPI.getInitialPatientData());
       } catch {
-        fromElectron = null;
+        items = [];
       }
     }
-    return ctx.mergeQuery(fromUrl, fromElectron);
+    for (const extra of items.slice(1)) handleExternalPatient(extra);
+    return ctx.mergeQuery(fromUrl, items[0] || null);
   }
 
   function finishLaunch(query) {

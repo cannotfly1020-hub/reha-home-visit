@@ -338,6 +338,8 @@ export function createPrintFlow(ctx) {
           return;
         }
         notice = "保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）";
+        if (result && result.syncFolderPath) notice += ` ${result.syncFolderPath}`;
+        if (result && result.fallback && result.syncFolderPath) notice += "（書類フォルダへ書けなかったため、この場所へ保存しました）";
       } catch {
         notice = "PDFを出力できませんでした。";
         kind = "error";
@@ -366,9 +368,10 @@ export function createPrintFlow(ctx) {
         });
         if (!result || result.canceled) return;
         if (result.success) {
-          notice = result.syncWarning
-            ? `PDFを保存しました。連携フォルダには残せませんでした（${result.syncWarning}）`
-            : "PDFを保存しました";
+          const where = result.syncFolderPath ? `（${result.syncFolderPath}）` : "";
+          if (result.syncOnly) notice = `業務管理連携フォルダへPDFを保存しました${where}`;
+          else if (result.syncWarning) notice = `PDFを保存しました。連携フォルダには残せませんでした（${result.syncWarning}）`;
+          else notice = result.fallback && where ? `PDFを保存しました${where}` : "PDFを保存しました";
         } else {
           notice = result.message || "PDFを保存できませんでした。";
           kind = "error";

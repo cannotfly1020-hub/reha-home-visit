@@ -191,6 +191,7 @@ export function createBackupDesk(ctx) {
 
 export function createSyncFolderControls(ctx) {
   let fallback = "";
+  let documentsFallback = false;
 
   function available() {
     const api = window.electronAPI;
@@ -209,7 +210,8 @@ export function createSyncFolderControls(ctx) {
     const status = document.getElementById("sync-pdf-status");
     if (!status) return;
     status.dataset.state = "idle";
-    status.textContent = custom ? "変更したフォルダを使います。" : "初期フォルダを使います。";
+    const fallbackNote = documentsFallback ? `書類フォルダへ書けないため ${fallback} を使います。` : "初期フォルダを使います。";
+    status.textContent = custom ? "変更したフォルダを使います。" : fallbackNote;
   }
 
   async function loadDefault() {
@@ -221,8 +223,10 @@ export function createSyncFolderControls(ctx) {
     try {
       const result = await window.electronAPI.getDefaultSyncPdfFolder();
       fallback = result && typeof result.path === "string" ? result.path : "";
+      documentsFallback = Boolean(result && result.fallback);
     } catch {
       fallback = "";
+      documentsFallback = false;
     }
     render();
   }

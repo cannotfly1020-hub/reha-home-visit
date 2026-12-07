@@ -143,9 +143,10 @@ async function checkPageSplit(win) {
     assert.ok(clip.images >= 3, `写真 ${clip.images} 枚`);
     const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: "A4", landscape: false });
     const latin = Buffer.from(pdf).toString("latin1");
-    const forward = latin.match(/\/Type\s*\/Pages[\s\S]{0,120}?\/Count\s+(\d+)/);
-    const backward = latin.match(/\/Count\s+(\d+)[\s\S]{0,120}?\/Type\s*\/Pages/);
-    const count = forward ? Number(forward[1]) : backward ? Number(backward[1]) : 0;
+    const counts = [];
+    for (const match of latin.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,800}?\/Count\s+(\d+)/g)) counts.push(Number(match[1]));
+    for (const match of latin.matchAll(/\/Count\s+(\d+)[\s\S]{0,800}?\/Type\s*\/Pages\b/g)) counts.push(Number(match[1]));
+    const count = counts.length ? Math.max(...counts) : 0;
     assert.ok(count >= 2, `PDFのページ数 ${count}`);
 }
 
@@ -167,8 +168,8 @@ function prepareLongPrint() {
         }
         return node;
       }
-      const proposal = `提案先頭${"あ".repeat(2800)}提案中間${"い".repeat(2800)}提案末尾`;
-      const findings = `所見先頭${"リ".repeat(2800)}所見中間${"ハ".repeat(2800)}所見末尾`;
+      const proposal = `提案先頭${"あ".repeat(4200)}提案中間${"い".repeat(4200)}提案末尾`;
+      const findings = `所見先頭${"リ".repeat(4200)}所見中間${"ハ".repeat(4200)}所見末尾`;
       const pixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
       const report = {
         patientName: "ページ 分割",

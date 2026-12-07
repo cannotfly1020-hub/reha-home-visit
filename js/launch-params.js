@@ -23,8 +23,51 @@ export function cleanField(value) {
   return String(value).replace(/\s+/g, " ").trim().slice(0, FIELD_LIMIT);
 }
 
+function stripWrappingQuotes(value) {
+  let text = String(value ?? "").trim();
+  while (text.length >= 2) {
+    const quote = text[0];
+    if ((quote === '"' || quote === "'") && text[text.length - 1] === quote) {
+      text = text.slice(1, -1).trim();
+      continue;
+    }
+    break;
+  }
+  return text;
+}
+
+function isProtocolStart(text) {
+  return /^reha-home-visit:/i.test(text);
+}
+
+function isArgBoundary(text) {
+  if (!text || text.startsWith("--") || isProtocolStart(text)) return true;
+  if (/^[a-zA-Z]:\\/.test(text) || /\.exe$/i.test(text)) return true;
+  return false;
+}
+
+export function normalizeProtocolUrl(raw) {
+  let text = stripWrappingQuotes(raw);
+  if (!isProtocolStart(text)) return "";
+  text = text.replace(/^reha-home-visit:/i, "reha-home-visit:");
+  text = text.replace(/^reha-home-visit:\/(?!\/)/, "reha-home-visit://");
+  text = text.replace(/^reha-home-visit:(?!\/)/, "reha-home-visit://");
+  return text;
+}
+
+/** PT / OT / 理学療法 / 作業療法 を、画面で使う2語に揃える。 */
+export function normalizeTherapistRole(rawRole) {
+  const text = String(rawRole ?? "").trim();
+  if (!text) return "";
+  const folded = text.toLowerCase();
+  if (folded === "pt" || text === "理学療法" || text === "理学療法士") return "理学療法士";
+  if (folded === "ot" || text === "作業療法" || text === "作業療法士") return "作業療法士";
+  return text;
+}
+
 function validRole(value) {
-  return THERAPIST_ROLES.includes(value) ? value : "";
+  const normalized = normalizeTherapistRole(value);
+  return THERAPIST_ROLES.includes(normalized) ? normalized : "";
 }
 
 export function normalizePatient(raw) {
@@ -88,10 +131,11 @@ export function parsePatientDataValue(value) {
 }
 
 export function parseProtocolUrl(raw) {
-  if (typeof raw !== "string" || !raw.startsWith(`${PROTOCOL}://`)) return null;
+  const normalized = normalizeProtocolUrl(raw);
+  if (!normalized) return null;
   let url;
   try {
-    url = new URL(raw);
+    url = new URL(normalized);
   } catch {
     return null;
   }
@@ -112,11 +156,30 @@ export function patientQueryFromSearch(search) {
 
 export function parseArgv(argv) {
   const data = {};
-  const args = Array.isArray(argv) ? argv : [];
+  const source = Array.isArray(argv) ? argv : [];
+  const args = [];
+  for (let index = 0; index < source.length; index += 1) {
+    if (typeof source[index] !== "string") continue;
+    const token = stripWrappingQuotes(source[index]);
+    if (!token) continue;
+    if (!isProtocolStart(token)) {
+      args.push(token);
+      continue;
+    }
+    let combined = token;
+    while (index + 1 < source.length && typeof source[index + 1] === "string") {
+      const next = stripWrappingQuotes(source[index + 1]);
+      if (!next || isArgBoundary(next)) break;
+      index += 1;
+      if (next.startsWith("&")) combined += next;
+      else if (/^[A-Za-z][A-Za-z0-9_]*=/.test(next)) combined += `${combined.includes("?") ? "&" : "?"}${next}`;
+      else combined += ` ${next}`;
+    }
+    args.push(combined);
+  }
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (typeof arg !== "string") continue;
-    if (arg.startsWith(`${PROTOCOL}://`)) {
+    if (isProtocolStart(arg)) {
       Object.assign(data, parseProtocolUrl(arg) || {});
       continue;
     }

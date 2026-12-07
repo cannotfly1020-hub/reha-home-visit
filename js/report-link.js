@@ -77,6 +77,43 @@ export function fillBlankIdentity(report, query) {
   return changed;
 }
 
+/** 再送された患者基本情報は、入っている値も最新の内容へ更新する。 */
+export function applyLatestPatientFields(report, query) {
+  if (!report || !query) return false;
+  let changed = false;
+  const assign = (key, value) => {
+    const text = value == null ? "" : String(value).trim();
+    if (!text || String(report[key] || "") === text) return;
+    report[key] = text;
+    changed = true;
+  };
+  assign("patientName", query.patientName);
+  assign("patientKana", query.patientKana);
+  assign("diseaseName", query.diseaseName);
+  if (query.admissionDate) {
+    const date = normalizeDateInput(query.admissionDate);
+    if (date && report.admissionDate !== date) {
+      report.admissionDate = date;
+      changed = true;
+    }
+  }
+  if (query.careType) {
+    const folded = foldDigits(query.careType);
+    const note = String(query.careType).trim();
+    if (CARE_LEVELS.includes(folded)) {
+      if (report.careLevel !== folded) {
+        report.careLevel = folded;
+        changed = true;
+      }
+    } else if (report.careLevel !== "その他" || report.careLevelNote !== note) {
+      report.careLevel = "その他";
+      report.careLevelNote = note;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 const INVALID_FILENAME = /[\\/:*?"<>|]/g;
 
 /** 保存ダイアログの初期ファイル名。氏名が空なら日付だけの名前にする。 */
@@ -87,10 +124,20 @@ export function dialogPdfFilename(patientName, stamp) {
   return `${safe}様_家屋調査報告書_${day}.pdf`;
 }
 
-/** 同じ患者IDなら常に同じファイル名になり、保存のたびに上書きできる。 */
-export function ledgerPdfFilename(patientId, patientName) {
-  const id = String(patientId || "").replace(INVALID_FILENAME, "").trim();
-  const name = String(patientName || "").replace(INVALID_FILENAME, "").trim() || "氏名未入力";
-  if (id) return `${id}_${name}_家屋調査報告書.pdf`;
-  return `${name}_家屋調査報告書.pdf`;
+function compactPdfPart(value) {
+  return String(value || "")
+    .replace(INVALID_FILENAME, "")
+    .replace(/[ \u3000\t\n\r\f\v]/g, "")
+    .replace(/[\s.]+$/g, "")
+    .trim();
+}
+
+/** 連携PDFと同じ名前。患者IDがあるときは日付を付けず、空白は除く。 */
+export function ledgerPdfFilename(patientId, patientName, stamp = "") {
+  const id = compactPdfPart(patientId);
+  const name = compactPdfPart(patientName);
+  const day = compactPdfPart(stamp);
+  if (id) return name ? `${id}_${name}様_家屋調査報告書.pdf` : `${id}_家屋調査報告書.pdf`;
+  if (!name) return `家屋調査報告書_${day}.pdf`;
+  return `${name}様_家屋調査報告書_${day}.pdf`;
 }

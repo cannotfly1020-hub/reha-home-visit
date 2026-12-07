@@ -280,7 +280,7 @@
     <footer class="screen-footer">
       <p>伊藤内科医院 リハビリテーション部</p>
       <p>
-        報告書はこの端末の中に保存されます。インストールしたアプリは標準の退避先へ自動で控えを残します。院内の共有フォルダは「データ管理」から追加できます。共用のパソコンでは取り扱いに注意してください。
+        報告書はこの端末の中に保存されます。インストールしたアプリはアプリ専用の場所へ自動で控えを残します。院内の共有フォルダは「データ管理」から追加できます。共用のパソコンでは取り扱いに注意してください。
       </p>
     </footer>
 
@@ -321,10 +321,17 @@
                 <button type="button" class="btn btn-secondary" data-app="pick-backup">📂 自動バックアップ先フォルダを設定</button>
                 <button type="button" class="btn btn-secondary" id="backup-clear" data-app="clear-backup" hidden>設定を解除</button>
               </div>
-              <p class="hint">標準の退避先へは、追加フォルダを選ばなくても保存のたびに控えを残します。下のフォルダは院内共有などの追加先です。</p>
+              <p class="hint">初期状態では、この端末のアプリ専用領域だけに控えを残します。下のフォルダは、選んだときだけ追加で残します。</p>
               <p class="settings-line">追加の保存先：<span id="backup-path">未設定</span></p>
               <p class="settings-line">最終バックアップ：<span id="backup-time">まだありません</span></p>
-              <p id="backup-status" class="settings-status" data-state="idle">標準の退避先へ、保存のたびに控えを残します</p>
+              <p id="backup-status" class="settings-status" data-state="idle">アプリ専用の退避先へ、保存のたびに控えを残します</p>
+              <h3>自動退避データ（直近7日分）からの復元</h3>
+              <p class="hint">保存済みの自動バックアップを選ぶと、その場で報告書を戻せます。</p>
+              <div class="settings-actions">
+                <button type="button" class="btn btn-secondary" data-app="refresh-auto-backups">退避一覧を表示</button>
+                <button type="button" class="btn btn-secondary" data-app="open-auto-backup-folder">退避フォルダを開く</button>
+              </div>
+              <div id="auto-backup-list"></div>
             </div>
           </section>
           <section>

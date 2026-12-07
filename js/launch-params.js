@@ -163,13 +163,28 @@ export function resolveTherapistInfo(urlParams, savedPrefs) {
   return { therapistName: savedName, therapistRole: savedRole };
 }
 
-/** URLに実際に入っていた項目だけ、次回の単独起動用に覚えてよい。 */
-export function therapistPersistFlags(urlParams) {
-  const url = urlParams && typeof urlParams === "object" ? urlParams : {};
+/**
+ * URLの担当者は、その報告書の中だけに置く。端末の既定値は変えない。
+ * 氏名だけを受け取ったあと、次の単独起動が「新しい氏名 × 前の職種」にならない。
+ */
+export function prefsAfterUrlLaunch(savedPrefs) {
+  const saved = savedPrefs && typeof savedPrefs === "object" ? savedPrefs : {};
   return {
-    name: Boolean(cleanField(url.therapistName)),
-    role: Boolean(validRole(url.therapistRole)),
+    therapistName: cleanField(saved.therapistName),
+    therapistRole: validRole(saved.therapistRole),
   };
+}
+
+export function launchThenSolo(savedPrefs, urlParams) {
+  return {
+    during: resolveTherapistInfo(urlParams, savedPrefs),
+    next: resolveTherapistInfo(null, prefsAfterUrlLaunch(savedPrefs)),
+  };
+}
+
+/** 互換のため残す。URL由来では氏名も職種も端末へ書かない。 */
+export function therapistPersistFlags() {
+  return { name: false, role: false };
 }
 
 /**

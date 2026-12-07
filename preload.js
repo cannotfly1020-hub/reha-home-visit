@@ -37,4 +37,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   saveAutoBackup(folder, payload) {
     return ipcRenderer.invoke("save-auto-backup", folder, payload);
   },
+  listAutoBackups() {
+    return ipcRenderer.invoke("list-auto-backups");
+  },
+  loadAutoBackup(fileName) {
+    return ipcRenderer.invoke("load-auto-backup", fileName);
+  },
+  openAutoBackupFolder() {
+    return ipcRenderer.invoke("open-auto-backup-folder");
+  },
 });

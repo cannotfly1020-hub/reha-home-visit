@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
@@ -143,23 +144,87 @@ test("旧い1枚の写真と、トリミング済みの2枚写真をどちらも
   assert.equal(normalizePhoto({ originalImage: RAW, locationTag: "浴室・脱衣所" }).locationTag, "浴室・脱衣所");
 });
 
-test("印刷はタイトル右下の署名と2列の表、改ページ防止を持つ", () => {
+function fakeElement() {
+  return {
+    attrs: {},
+    className: "",
+    children: [],
+    dataset: {},
+    disabled: false,
+    selected: false,
+    value: "",
+    setAttribute(key, value) {
+      this.attrs[key] = value;
+    },
+    append(...items) {
+      for (const item of items.flat()) {
+        if (item != null && item !== false) this.children.push(item);
+      }
+    },
+    replaceChildren(...items) {
+      this.children = [];
+      this.append(...items);
+    },
+    addEventListener() {},
+  };
+}
+
+function h(tag, attrs = {}, children = []) {
+  const node = fakeElement();
+  node.tag = tag;
+  node.className = attrs.class || "";
+  node.attrs = { ...attrs };
+  node.append(...(Array.isArray(children) ? children : [children]));
+  return node;
+}
+
+function collect(node, acc = []) {
+  if (node == null || node === false) return acc;
+  if (typeof node !== "object") {
+    acc.push(String(node));
+    return acc;
+  }
+  acc.push(node);
+  for (const child of node.children || []) collect(child, acc);
+  return acc;
+}
+
+test("印刷はタイトル右下の署名と2列の表、改ページ防止を持つ", async () => {
+  const { mountReport, signedTherapistLine } = await load("js/print-dom-builder.js");
   const html = read("index.html");
   const css = read("css/print.css");
-  const app = read("js/app.js");
-  const templates = read("js/templates.js");
+  const blocks = mountReport(
+    {
+      patientName: "山田 太郎",
+      therapistRole: "理学療法士",
+      therapistName: "佐藤 花子",
+      surveyDate: "2026-12-07",
+      patientId: "P001",
+      patientKana: "",
+      diseaseName: "",
+      careLevel: "",
+      careLevelNote: "",
+      admissionDate: "",
+      participants: [],
+      participantNote: "",
+      photos: [],
+      measurements: {},
+      survey: {},
+      housingProposal: "手すり",
+      rehabFindings: "見守り",
+    },
+    h,
+    (iso) => iso,
+  );
+  const nodes = blocks.flatMap((block) => collect(block));
+  assert.ok(nodes.some((node) => node.className === "print-doc-head"));
+  assert.ok(nodes.some((node) => node.className === "print-sign"));
+  assert.ok(nodes.some((node) => node.className === "print-table print-info"));
+  assert.equal(signedTherapistLine("理学療法士", "佐藤 花子"), "理学療法士　佐藤 花子");
+  assert.match(nodes.map((node) => (typeof node === "string" ? node : "")).join(""), /伊藤内科医院 リハビリテーション部/);
 
-  assert.match(html, /伊藤内科医院 リハビリテーション部/);
   assert.match(html, /css\/print\.css/);
   assert.match(html, /id="print-root"/);
-  assert.match(templates, /name:\s*"伊藤内科医院"/);
-  assert.match(templates, /department:\s*"リハビリテーション部"/);
-  assert.match(app, /class:\s*"print-doc-head"/);
-  assert.match(app, /class:\s*"print-sign"/);
-  assert.match(app, /\$\{CLINIC\.name\} \$\{CLINIC\.department\}/);
-  assert.match(app, /class:\s*"print-table print-info"/);
-  assert.match(app, /function infoPair\(th1, td1, th2, td2\)/);
-
   assert.match(css, /\.print-doc-head\s*\{[^}]*align-items:\s*flex-end/s);
   assert.match(css, /\.print-sign\s*\{[^}]*text-align:\s*right/s);
   assert.match(css, /\.print-table\s*\{/);
@@ -180,8 +245,8 @@ test("Electronの識別子と利用者ごとのインストール設定を維持
   assert.match(read("preload.js"), /saveAutoBackup/);
   assert.match(read("main.js"), /select-backup-folder/);
   assert.match(read("main.js"), /save-auto-backup/);
-  assert.match(read("main.js"), /reha-home-visit-backup-latest\.json/);
-  assert.match(read("main.js"), /reha-home-visit-backup-/);
+  assert.match(read("main.js"), /list-auto-backups/);
+  assert.match(read("preload.js"), /listAutoBackups/);
 });
 
 test("同じ患者の既存報告書を優先し、PDF名は患者ごとに1つ", async () => {
@@ -224,7 +289,7 @@ test("同じ患者の既存報告書を優先し、PDF名は患者ごとに1つ"
   assert.match(html, /この患者情報で別データとして新規作成/);
   assert.match(html, /📄 PDF保存/);
   assert.match(html, /🖨️ 印刷/);
-  assert.match(read("js/app.js"), /保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）/);
+  assert.match(read("js/print-dom-builder.js"), /保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）/);
   assert.match(read("js/app.js"), /matchPatientReports/);
   assert.match(main, /printToPDF/);
   assert.match(main, /RehaHomeVisitReports/);
@@ -280,16 +345,16 @@ test("PDF保存ダイアログと印刷用CSS", async () => {
   assert.doesNotMatch(printMedia, /\.print-host[^{]*\{[^}]*display:\s*none/);
   assert.match(css, /body\.is-pdf-capture \.print-host/);
 
-  const app = read("js/app.js");
+  const printer = read("js/print-dom-builder.js");
   const main = read("main.js");
   const preload = read("preload.js");
   const html = read("index.html");
-  assert.match(app, /img\.complete/);
-  assert.match(app, /\.decode\(/);
-  assert.match(app, /savePdf\(\{/);
-  assert.match(app, /syncFolderPath/);
-  assert.match(app, /PDFを保存しました/);
-  assert.match(app, /印刷ダイアログで『PDFに保存』を選択してください/);
+  assert.match(printer, /img\.complete/);
+  assert.match(printer, /\.decode\(/);
+  assert.match(printer, /savePdf\(\{/);
+  assert.match(printer, /syncFolderPath/);
+  assert.match(printer, /PDFを保存しました/);
+  assert.match(printer, /印刷ダイアログで『PDFに保存』を選択してください/);
   assert.match(html, /data-app="save-pdf"/);
   assert.match(html, /data-app="print"/);
   assert.match(preload, /savePdf\(payload\)/);
@@ -312,7 +377,7 @@ test("PDF保存ダイアログと印刷用CSS", async () => {
   assert.match(savePdf, /landscape:\s*false/);
   assert.match(savePdf, /top:\s*0\.39/);
   assert.match(savePdf, /left:\s*0\.47/);
-  assert.match(read("js/app.js"), /PDFを保存できませんでした（\$\{detail\}）/);
+  assert.match(read("js/print-dom-builder.js"), /PDFを保存できませんでした（\$\{detail\}）/);
   assert.match(main, /canceled:\s*true/);
   assert.match(main, /success:\s*true,\s*filePath/);
 });
@@ -392,7 +457,7 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
   assert.match(htmlFile, /現場持ち出し用の手書き調査票（A4縦1枚）を印刷/);
   assert.match(app, /autoPrint === "fieldSheet"/);
   assert.match(app, /duplicate && !printSheet/);
-  assert.match(app, /preparePrintSurface\(\)/);
+  assert.match(read("js/print-dom-builder.js"), /preparePrintSurface\(\)/);
   assert.match(app, /history\.replaceState/);
   const { parseProtocolUrl } = await load("js/launch-params.js");
   assert.equal(parseProtocolUrl("reha-home-visit://open?patientId=P001&autoPrint=fieldSheet").autoPrint, "fieldSheet");
@@ -530,7 +595,7 @@ test("コールドスタートの初期データは2経路でも現場調査票�
 });
 
 test("担当者の職種はURLの指定が優先され、氏名だけのときは保存済み職種を使わない", async () => {
-  const { resolveTherapistInfo, applyTherapistToReport, therapistPersistFlags, redactLaunchQuery } = await load("js/launch-params.js");
+  const { resolveTherapistInfo, applyTherapistToReport, launchThenSolo, redactLaunchQuery } = await load("js/launch-params.js");
   const saved = { therapistName: "保存 花子", therapistRole: "作業療法士" };
 
   assert.deepEqual(resolveTherapistInfo({ therapistName: "URL 太郎" }, saved), {
@@ -553,8 +618,10 @@ test("担当者の職種はURLの指定が優先され、氏名だけのとき�
     therapistName: "保存 花子",
     therapistRole: "理学療法士",
   });
-  assert.deepEqual(therapistPersistFlags({ therapistName: "URL 太郎" }), { name: true, role: false });
-  assert.deepEqual(therapistPersistFlags({ therapistName: "URL 太郎", therapistRole: "作業療法士" }), { name: true, role: true });
+  const solo = launchThenSolo(saved, { therapistName: "URL 太郎" });
+  assert.equal(solo.during.therapistRole, "");
+  assert.equal(solo.next.therapistName, "保存 花子");
+  assert.equal(solo.next.therapistRole, "作業療法士");
   assert.equal(redactLaunchQuery({ patientName: "山田 太郎", diseaseName: "骨折", therapistName: "URL 太郎" }), "launch:patientName,diseaseName,therapistName");
   assert.equal(redactLaunchQuery({ patientName: "山田 太郎" }).includes("山田"), false);
 
@@ -678,8 +745,11 @@ test("報告書と調査票の出力は同時に有効にならず、失敗し�
 });
 
 test("標準の退避先は追加フォルダが無くても残り、7日より古い日次ファイルだけ消す", async () => {
-  const { resolveBackupDirs, expiredBackupNames, createBackupController } = await load("js/backup-manager.js");
-  const standard = ["/user/auto-backups", "/documents/RehaHomeVisitReports/backups"];
+  const { resolveBackupDirs, expiredBackupNames, installedBackupDirs, createBackupController } = await load("js/backup-manager.js");
+  const standard = installedBackupDirs("/user", "");
+  assert.deepEqual(standard, ["/user/auto-backups"]);
+  assert.equal(standard.some((dir) => dir.includes("Documents")), false);
+  assert.deepEqual(installedBackupDirs("/user", "/share"), ["/user/auto-backups", "/share"]);
   assert.deepEqual(resolveBackupDirs(standard, ""), standard);
   assert.deepEqual(resolveBackupDirs(standard, "/share"), [...standard, "/share"]);
   assert.deepEqual(resolveBackupDirs(standard, "/user/auto-backups"), standard);
@@ -708,4 +778,127 @@ test("標準の退避先は追加フォルダが無くても残り、7日より�
   const saved = await jobs.run();
   assert.equal(saved.ok, true);
   assert.deepEqual(states, ["saving", "saved"]);
+});
+
+test("氏名だけのURLのあと単独起動しても、新しい氏名と前の職種は組にならない", async () => {
+  const { launchThenSolo } = await load("js/launch-params.js");
+  const saved = { therapistName: "前 花子", therapistRole: "作業療法士" };
+  const cycle = launchThenSolo(saved, { therapistName: "新しい 太郎" });
+  assert.deepEqual(cycle.during, { therapistName: "新しい 太郎", therapistRole: "" });
+  assert.deepEqual(cycle.next, { therapistName: "前 花子", therapistRole: "作業療法士" });
+  assert.equal(cycle.next.therapistName === "新しい 太郎" && cycle.next.therapistRole === "作業療法士", false);
+
+  const withRole = launchThenSolo(saved, { therapistName: "新しい 太郎", therapistRole: "理学療法士" });
+  assert.equal(withRole.during.therapistRole, "理学療法士");
+  assert.deepEqual(withRole.next, { therapistName: "前 花子", therapistRole: "作業療法士" });
+});
+
+test("自動退避は保存して一覧から読み戻せ、フォルダ外の名前は拒否する", async () => {
+  const { writeBackupDirectory, listBackupFiles, readBackupFile } = await load("js/backup-manager.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reha-backup-"));
+  const reads = [];
+  const io = {
+    async mkdir() {
+      await fs.promises.mkdir(dir, { recursive: true });
+    },
+    async readdir() {
+      return fs.promises.readdir(dir);
+    },
+    async stat(name) {
+      const info = await fs.promises.stat(path.join(dir, name));
+      return { mtimeMs: info.mtimeMs, size: info.size };
+    },
+    async readFile(name) {
+      reads.push(name);
+      return fs.promises.readFile(path.join(dir, name), "utf8");
+    },
+    async remove(name) {
+      await fs.promises.rm(path.join(dir, name), { force: true });
+    },
+    async writeAtomic(name, payload) {
+      await fs.promises.writeFile(path.join(dir, name), payload);
+    },
+  };
+  await fs.promises.writeFile(path.join(dir, "reha-home-visit-backup-2020-01-01.json"), "{}");
+  const payload = JSON.stringify({ reports: [{ id: "a" }, { id: "b" }] });
+  await writeBackupDirectory(io, "2026-12-07", payload);
+  const names = await fs.promises.readdir(dir);
+  assert.equal(names.includes("reha-home-visit-backup-2020-01-01.json"), false);
+  assert.ok(names.includes("reha-home-visit-backup-latest.json"));
+  assert.ok(names.includes("reha-home-visit-backup-2026-12-07.json"));
+
+  const listed = await listBackupFiles(io);
+  assert.ok(listed.length >= 2);
+  for (let index = 1; index < listed.length; index += 1) {
+    assert.ok(listed[index - 1].mtimeMs >= listed[index].mtimeMs);
+  }
+  assert.equal(listed.find((row) => row.name === "reha-home-visit-backup-latest.json").reportCount, 2);
+  const loaded = await readBackupFile(io, "reha-home-visit-backup-latest.json");
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.data.reports.length, 2);
+
+  const before = reads.length;
+  const escaped = await readBackupFile(io, "../secret.json");
+  const nested = await readBackupFile(io, "foo/../../etc/passwd");
+  assert.equal(escaped.ok, false);
+  assert.equal(nested.ok, false);
+  assert.equal(reads.length, before);
+  await fs.promises.rm(dir, { recursive: true, force: true });
+});
+
+test("A4の有効印字領域に収まり、報告書と現場調査表の印字DOMを作る", async () => {
+  const { pageSpecFromCss, mountReport, surveyPrintHtml, reportBlockPlan } = await load("js/print-dom-builder.js");
+  const { createPhotoBoard } = await load("js/photo-card-renderer.js");
+  const css = read("css/print.css");
+  const reportPage = pageSpecFromCss(css, "report");
+  const surveyPage = pageSpecFromCss(css, "fieldsheet");
+  assert.equal(reportPage.page.width, 210);
+  assert.equal(reportPage.page.height, 297);
+  assert.ok(reportPage.width >= 180 && reportPage.width <= 194);
+  assert.ok(reportPage.height > 0 && reportPage.height < 297);
+  assert.ok(surveyPage.width > 0 && surveyPage.width < 210);
+  assert.ok(surveyPage.height > 0 && surveyPage.height < 297);
+
+  const report = {
+    patientName: "検証 太郎",
+    therapistRole: "",
+    therapistName: "検証 太郎",
+    surveyDate: "2026-12-07",
+    patientId: "P009",
+    patientKana: "",
+    diseaseName: "骨折",
+    careLevel: "要介護2",
+    careLevelNote: "",
+    admissionDate: "",
+    participants: ["本人"],
+    participantNote: "",
+    photos: [],
+    measurements: {},
+    survey: {},
+    housingProposal: "",
+    rehabFindings: "",
+  };
+  assert.ok(reportBlockPlan(report).includes("title"));
+  assert.ok(reportBlockPlan(report).includes("findings"));
+  const blocks = mountReport(report, h, (iso) => iso);
+  assert.ok(blocks.some((block) => block && block.className === "print-doc-head"));
+  const sheet = surveyPrintHtml({ patientName: "検証 太郎", surveyDate: "2026-12-07" });
+  assert.match(sheet, /訪問調査表/);
+  assert.match(sheet, /検証 太郎 様/);
+  assert.doesNotMatch(sheet, /理学療法士|作業療法士/);
+
+  const board = createPhotoBoard({ h, slotDisplay: () => "data:image/gif;base64,AA" });
+  const card = board.renderPhotoCard(
+    { id: "p1", locationTag: "トイレ", comment: "段差", main: { annotations: [] }, sub: { annotations: [] } },
+    0,
+    2,
+  );
+  const chips = collect(card).filter((node) => node && node.dataset && node.dataset.phrase);
+  assert.ok(chips.length >= 5);
+  assert.ok(collect(card).some((node) => node.className === "photo-slot"));
+});
+
+test("app.js は描画を分けて 1300 行未満になっている", () => {
+  const count = read("js/app.js").split("\n").length;
+  assert.ok(count < 1300, `js/app.js は ${count} 行`);
 });

@@ -365,44 +365,53 @@ ipcMain.handle("select-backup-folder", async () => {
   }
 });
 
-function standardBackupDirs() {
-  const dirs = [];
-  try {
-    dirs.push(path.join(app.getPath("userData"), "auto-backups"));
-  } catch {
-    /* userData が無い環境では追加先だけを試す */
-  }
-  try {
-    dirs.push(path.join(app.getPath("documents"), "RehaHomeVisitReports", "backups"));
-  } catch {
-    /* 書類フォルダが無い環境では userData 側へ残す */
-  }
-  return dirs;
+function autoBackupDir() {
+  return path.join(app.getPath("userData"), "auto-backups");
 }
 
-async function pruneBackupDir(dir, today) {
-  const { expiredBackupNames } = await backupManager();
-  let names = [];
+function standardBackupDirs() {
   try {
-    names = await fs.promises.readdir(dir);
+    return [autoBackupDir()];
   } catch {
-    return;
+    return [];
   }
-  for (const name of expiredBackupNames(names, today, 7)) {
-    const target = fileInsideFolder(dir, name);
-    if (!target) continue;
-    await fs.promises.rm(target, { force: true });
-  }
+}
+
+function backupIo(dir) {
+  return {
+    async mkdir() {
+      await fs.promises.mkdir(dir, { recursive: true });
+    },
+    async readdir() {
+      return fs.promises.readdir(dir);
+    },
+    async stat(name) {
+      const target = fileInsideFolder(dir, name);
+      if (!target) throw new Error("backup path");
+      const info = await fs.promises.stat(target);
+      return { mtimeMs: info.mtimeMs, size: info.size };
+    },
+    async readFile(name) {
+      const target = fileInsideFolder(dir, name);
+      if (!target) throw new Error("backup path");
+      return fs.promises.readFile(target, "utf8");
+    },
+    async remove(name) {
+      const target = fileInsideFolder(dir, name);
+      if (!target) return;
+      await fs.promises.rm(target, { force: true });
+    },
+    async writeAtomic(name, payload) {
+      const target = fileInsideFolder(dir, name);
+      if (!target) throw new Error("backup path");
+      await writeBackupFile(target, payload);
+    },
+  };
 }
 
 async function writeBackupDir(dir, payload, today) {
-  await fs.promises.mkdir(dir, { recursive: true });
-  const latest = fileInsideFolder(dir, "reha-home-visit-backup-latest.json");
-  const daily = fileInsideFolder(dir, `reha-home-visit-backup-${today}.json`);
-  if (!latest || !daily) throw new Error("backup path");
-  await writeBackupFile(latest, payload);
-  await writeBackupFile(daily, payload);
-  await pruneBackupDir(dir, today);
+  const { writeBackupDirectory } = await backupManager();
+  await writeBackupDirectory(backupIo(dir), today, payload);
 }
 
 ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
@@ -431,6 +440,34 @@ ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
   }
   if (!wrote) return { ok: false, message: "バックアップ先に書き込めませんでした。フォルダの場所と権限を確認してください。" };
   return { ok: true, at: new Date().toISOString(), wrote };
+});
+
+ipcMain.handle("list-auto-backups", async () => {
+  const { listBackupFiles } = await backupManager();
+  try {
+    const files = await listBackupFiles(backupIo(autoBackupDir()));
+    return { ok: true, files };
+  } catch {
+    return { ok: true, files: [] };
+  }
+});
+
+ipcMain.handle("load-auto-backup", async (_event, fileName) => {
+  const { readBackupFile, safeBackupFileName } = await backupManager();
+  if (!safeBackupFileName(fileName)) return { ok: false, message: "バックアップファイルを特定できません。" };
+  return readBackupFile(backupIo(autoBackupDir()), fileName);
+});
+
+ipcMain.handle("open-auto-backup-folder", async () => {
+  try {
+    const dir = autoBackupDir();
+    await fs.promises.mkdir(dir, { recursive: true });
+    const error = await shell.openPath(dir);
+    if (error) return { ok: false, message: "フォルダを開けませんでした。" };
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "フォルダを開けませんでした。" };
+  }
 });
 
 ipcMain.handle("get-default-sync-pdf-folder", () => {

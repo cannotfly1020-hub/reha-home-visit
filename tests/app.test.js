@@ -221,11 +221,49 @@ test("同じ患者の既存報告書を優先し、PDF名は患者ごとに1つ"
   const html = read("index.html");
   const main = read("main.js");
   assert.match(html, /この患者情報で別データとして新規作成/);
-  assert.match(html, /保存してPDF出力（リハ台帳連携）/);
+  assert.match(html, /📄 PDF保存/);
+  assert.match(html, /🖨️ 印刷/);
   assert.match(read("js/app.js"), /保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）/);
   assert.match(read("js/app.js"), /matchPatientReports/);
   assert.match(main, /printToPDF/);
   assert.match(main, /RehaHomeVisitReports/);
   assert.match(main, /mkdirSync\(dir,\s*\{\s*recursive:\s*true\s*\}\)/);
   assert.match(read("preload.js"), /saveLedgerPdf/);
+});
+
+test("PDF保存ダイアログと印刷用CSS", async () => {
+  const { dialogPdfFilename } = await load("js/report-link.js");
+  assert.equal(dialogPdfFilename("山田/太郎", "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(dialogPdfFilename('山田*"太郎', "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(dialogPdfFilename("   ", "20261207"), "家屋調査報告書_20261207.pdf");
+  assert.equal(dialogPdfFilename("", "20261207"), "家屋調査報告書_20261207.pdf");
+
+  const css = read("css/print.css");
+  const printMedia = css.slice(css.indexOf("@media print"));
+  assert.match(css, /@page\s*\{[^}]*size:\s*A4 portrait;/s);
+  assert.match(css, /@page\s*\{[^}]*margin:\s*10mm 12mm;/s);
+  assert.match(printMedia, /\.print-host[\s\S]*display:\s*block !important/);
+  assert.match(printMedia, /\.print-host[\s\S]*visibility:\s*visible !important/);
+  assert.doesNotMatch(printMedia, /\.print-host[^{]*\{[^}]*display:\s*none/);
+  assert.match(css, /body\.is-pdf-capture \.print-host/);
+
+  const app = read("js/app.js");
+  const main = read("main.js");
+  const preload = read("preload.js");
+  const html = read("index.html");
+  assert.match(app, /img\.complete/);
+  assert.match(app, /\.decode\(/);
+  assert.match(app, /savePdf\(patientName\)/);
+  assert.match(app, /PDFを保存しました/);
+  assert.match(app, /印刷ダイアログで『PDFに保存』を選択してください/);
+  assert.match(html, /data-app="save-pdf"/);
+  assert.match(html, /data-app="print"/);
+  assert.match(preload, /savePdf\(patientName\)/);
+  assert.match(preload, /invoke\("save-pdf"/);
+  assert.match(main, /ipcMain\.handle\("save-pdf"/);
+  assert.match(main, /showSaveDialog/);
+  assert.match(main, /title:\s*"PDFとして保存"/);
+  assert.match(main, /printToPDF\(\{[\s\S]*printBackground:\s*true[\s\S]*pageSize:\s*"A4"[\s\S]*landscape:\s*false[\s\S]*preferCSSPageSize:\s*true/);
+  assert.match(main, /canceled:\s*true/);
+  assert.match(main, /success:\s*true,\s*filePath/);
 });

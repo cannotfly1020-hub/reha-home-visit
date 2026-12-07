@@ -1527,14 +1527,45 @@ function buildFindings() {
   ]);
 }
 
+function waitForPrintImage(img) {
+  const decode = () => (typeof img.decode === "function" ? img.decode().catch(() => {}) : Promise.resolve());
+  if (img.complete && img.naturalWidth > 0) return decode();
+  return new Promise((resolve) => {
+    const finish = () => {
+      img.removeEventListener("load", finish);
+      img.removeEventListener("error", finish);
+      decode().then(resolve, resolve);
+    };
+    if (img.complete) {
+      finish();
+      return;
+    }
+    img.addEventListener("load", finish);
+    img.addEventListener("error", finish);
+  });
+}
+
 async function decodePrintImages() {
   const images = [...printRoot.querySelectorAll("img")];
-  await Promise.all(
-    images.map((img) => {
-      if (typeof img.decode === "function") return img.decode().catch(() => {});
-      return Promise.resolve();
-    }),
-  );
+  await Promise.all(images.map((img) => waitForPrintImage(img)));
+}
+
+async function preparePrintSurface() {
+  renderPrint();
+  document.body.classList.add("is-pdf-capture");
+  if ("inert" in printRoot) printRoot.inert = false;
+  printRoot.setAttribute("aria-hidden", "false");
+  await decodePrintImages();
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  let restored = false;
+  return () => {
+    if (restored) return;
+    restored = true;
+    document.body.classList.remove("is-pdf-capture");
+    const previewing = document.body.classList.contains("print-preview");
+    if ("inert" in printRoot) printRoot.inert = !previewing;
+    printRoot.setAttribute("aria-hidden", previewing ? "false" : "true");
+  };
 }
 
 async function saveLedgerPdf() {
@@ -1550,41 +1581,79 @@ async function saveLedgerPdf() {
     const saved = await flushSave();
     if (saved === false) return;
   }
-  renderPrint();
-  await decodePrintImages();
-  if (!window.electronAPI || typeof window.electronAPI.saveLedgerPdf !== "function") {
-    toast("報告書は保存しました。フォルダへのPDF出力はインストールしたアプリで行えます。");
-    return;
-  }
+  const restoreLedger = await preparePrintSurface();
+  let notice = "";
+  let kind = "info";
   try {
+    if (!window.electronAPI || typeof window.electronAPI.saveLedgerPdf !== "function") {
+      notice = "報告書は保存しました。フォルダへのPDF出力はインストールしたアプリで行えます。";
+      return;
+    }
     const result = await window.electronAPI.saveLedgerPdf({
       patientId: report.patientId,
       patientName: report.patientName,
     });
     if (!result || result.ok !== true) {
-      toast((result && result.message) || "PDFを出力できませんでした。", "error");
+      notice = (result && result.message) || "PDFを出力できませんでした。";
+      kind = "error";
       return;
     }
-    toast("保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）");
+    notice = "保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）";
   } catch {
-    toast("PDFを出力できませんでした。", "error");
+    notice = "PDFを出力できませんでした。";
+    kind = "error";
+  } finally {
+    restoreLedger();
   }
+  if (notice) toast(notice, kind);
+}
+
+async function savePdfFile() {
+  const patientName = report && report.patientName ? report.patientName.trim() : "";
+  if (!window.electronAPI || typeof window.electronAPI.savePdf !== "function") {
+    renderPrint();
+    await decodePrintImages();
+    toast("印刷ダイアログで『PDFに保存』を選択してください");
+    window.print();
+    return;
+  }
+  const restore = await preparePrintSurface();
+  let notice = "";
+  let kind = "info";
+  try {
+    const result = await window.electronAPI.savePdf(patientName);
+    if (!result || result.canceled) return;
+    if (result.success) notice = "PDFを保存しました";
+    else {
+      notice = result.message || "PDFを保存できませんでした。";
+      kind = "error";
+    }
+  } catch {
+    notice = "PDFを保存できませんでした。";
+    kind = "error";
+  } finally {
+    restore();
+  }
+  if (notice) toast(notice, kind);
 }
 
 async function doPrint() {
-  renderPrint();
-  await decodePrintImages();
   if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
+    const restore = await preparePrintSurface();
+    let failed = false;
     try {
       const result = await window.electronAPI.printReport();
-      if (result && result.ok === false && !result.cancelled && result.message) {
-        toast("印刷を開始できませんでした。", "error");
-      }
+      failed = Boolean(result && result.ok === false && !result.cancelled && result.message);
     } catch {
-      toast("印刷を開始できませんでした。", "error");
+      failed = true;
+    } finally {
+      restore();
     }
+    if (failed) toast("印刷を開始できませんでした。", "error");
     return;
   }
+  renderPrint();
+  await decodePrintImages();
   window.print();
 }
 
@@ -1608,7 +1677,7 @@ function bindEvents() {
       else if (action === "import") importInput.click();
       else if (action === "preview") setPreviewMode(!document.body.classList.contains("print-preview"));
       else if (action === "print") doPrint();
-      else if (action === "save-pdf") saveLedgerPdf();
+      else if (action === "save-pdf") savePdfFile();
       else if (action === "new-from-patient") createSeparateFromPatient();
       else if (action === "apply-measures") applyMeasuresToAll();
       else if (action === "pick-backup") chooseBackupFolder();

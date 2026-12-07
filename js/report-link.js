@@ -84,6 +84,14 @@ export function fillBlankIdentity(report, query) {
 
 const INVALID_FILENAME = /[\\/:*?"<>|]/g;
 
+/** 保存ダイアログの初期ファイル名。氏名が空なら日付だけの名前にする。 */
+export function dialogPdfFilename(patientName, stamp) {
+  const safe = String(patientName || "").replace(INVALID_FILENAME, "").trim();
+  const day = String(stamp || "").replace(INVALID_FILENAME, "").trim();
+  if (!safe) return `家屋調査報告書_${day}.pdf`;
+  return `${safe}様_家屋調査報告書_${day}.pdf`;
+}
+
 /** 同じ患者IDなら常に同じファイル名になり、保存のたびに上書きできる。 */
 export function ledgerPdfFilename(patientId, patientName) {
   const id = String(patientId || "").replace(INVALID_FILENAME, "").trim();

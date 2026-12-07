@@ -230,7 +230,36 @@ body.print-preview .print-root {
 
 @page {
   size: A4 portrait;
-  margin: 12mm 11mm 14mm 11mm;
+  margin: 10mm 12mm;
+}
+
+/* printToPDF は画面上の 0×0 の箱をそのまま白紙にすることがある。
+   出力の直前にこのクラスを付け、印刷用の中身を実際の大きさで置く。 */
+body.is-pdf-capture {
+  background: white !important;
+  overflow: visible !important;
+}
+
+body.is-pdf-capture .skip-link,
+body.is-pdf-capture .app-header,
+body.is-pdf-capture #editor,
+body.is-pdf-capture .screen-footer,
+body.is-pdf-capture .modal,
+body.is-pdf-capture .toast {
+  display: none !important;
+}
+
+body.is-pdf-capture .print-host,
+body.is-pdf-capture .print-root {
+  display: block !important;
+  visibility: visible !important;
+  position: static !important;
+  width: auto !important;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  pointer-events: auto !important;
+  background: white !important;
 }
 
 @media print {
@@ -252,18 +281,19 @@ body.print-preview .print-root {
     overflow: visible !important;
   }
 
-  .print-host {
+  .print-host,
+  .print-root {
+    display: block !important;
+    visibility: visible !important;
     position: static !important;
     width: auto !important;
     height: auto !important;
+    max-height: none !important;
     overflow: visible !important;
     pointer-events: auto !important;
   }
 
   .print-root {
-    display: block !important;
-    position: static !important;
-    width: auto !important;
     min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;

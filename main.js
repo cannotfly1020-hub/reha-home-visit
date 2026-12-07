@@ -157,6 +157,12 @@ function deliverPatientData(data) {
 }
 
 function printContents(contents) {
+  const owner = BrowserWindow.fromWebContents(contents);
+  if (owner && !owner.isDestroyed()) {
+    if (owner.isMinimized()) owner.restore();
+    owner.show();
+    owner.focus();
+  }
   return new Promise((resolve, reject) => {
     contents.print({ silent: false, printBackground: true }, (success, failureReason) => {
       if (success) resolve();
@@ -193,6 +199,13 @@ function buildMenu() {
         click: () => {
           if (!mainWindow || mainWindow.isDestroyed()) return;
           mainWindow.webContents.executeJavaScript("document.querySelector('[data-app=\"print\"]')?.click()");
+        },
+      },
+      {
+        label: "PDF保存",
+        click: () => {
+          if (!mainWindow || mainWindow.isDestroyed()) return;
+          mainWindow.webContents.executeJavaScript("document.querySelector('[data-app=\"save-pdf\"]')?.click()");
         },
       },
       ...(isMac ? [] : [{ type: "separator" }, { label: "終了", role: "quit" }]),
@@ -298,6 +311,12 @@ function localDayStamp(date = new Date()) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
+function localCompactStamp(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}${month}${day}`;
+}
+
 async function writeBackupFile(filePath, payload) {
   const temporary = `${filePath}.writing`;
   await fs.promises.writeFile(temporary, payload, "utf8");
@@ -354,6 +373,40 @@ ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
     return { ok: true, at: new Date().toISOString() };
   } catch {
     return { ok: false, message: "バックアップ先に書き込めませんでした。フォルダの場所と権限を確認してください。" };
+  }
+});
+
+ipcMain.handle("save-pdf", async (event, patientName) => {
+  const parent = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  if (!parent || parent.isDestroyed()) {
+    return { success: false, message: "保存先を表示するウィンドウがありません。" };
+  }
+  try {
+    const { dialogPdfFilename } = await import("./js/report-link.js");
+    const filename = dialogPdfFilename(typeof patientName === "string" ? patientName : "", localCompactStamp());
+    if (parent.isMinimized()) parent.restore();
+    parent.show();
+    parent.focus();
+    const picked = await dialog.showSaveDialog(parent, {
+      title: "PDFとして保存",
+      defaultPath: path.join(app.getPath("documents"), filename),
+      filters: [{ name: "PDFファイル", extensions: ["pdf"] }],
+    });
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    const pdfBuffer = await event.sender.printToPDF({
+      printBackground: true,
+      pageSize: "A4",
+      landscape: false,
+      preferCSSPageSize: true,
+    });
+    if (!pdfBuffer || !pdfBuffer.length) {
+      return { success: false, message: "PDFが空でした。報告書の内容を確認して、もう一度保存してください。" };
+    }
+    await fs.promises.writeFile(picked.filePath, pdfBuffer);
+    return { success: true, filePath: picked.filePath };
+  } catch (error) {
+    const message = error && error.message ? String(error.message) : "PDFを保存できませんでした。";
+    return { success: false, message };
   }
 });
 

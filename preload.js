@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   printReport() {
     return ipcRenderer.invoke("print-report");
   },
+  savePdf(patientName) {
+    return ipcRenderer.invoke("save-pdf", patientName);
+  },
   saveLedgerPdf(meta) {
     return ipcRenderer.invoke("save-ledger-pdf", meta);
   },

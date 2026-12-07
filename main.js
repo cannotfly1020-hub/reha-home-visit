@@ -377,6 +377,44 @@ function standardBackupDirs() {
   }
 }
 
+function encryptionAvailable() {
+  try {
+    return safeStorage.isEncryptionAvailable();
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle("encryption-available", () => ({ available: encryptionAvailable() }));
+
+ipcMain.handle("encrypt-sensitive-data", (_event, plain) => {
+  if (typeof plain !== "string") return { ok: false, available: encryptionAvailable(), message: "暗号化する文字列がありません。" };
+  if (!encryptionAvailable()) return { ok: true, available: false };
+  try {
+    const payload = Buffer.from(safeStorage.encryptString(plain)).toString("base64");
+    return {
+      ok: true,
+      available: true,
+      envelope: { encrypted: true, format: "electron-safeStorage-v1", payload },
+    };
+  } catch {
+    return { ok: false, available: true, message: "端末の保護機能で暗号化できませんでした。" };
+  }
+});
+
+ipcMain.handle("decrypt-sensitive-data", (_event, envelope) => {
+  if (!envelope || typeof envelope !== "object" || envelope.encrypted !== true) {
+    return { ok: true, text: typeof envelope === "string" ? envelope : "" };
+  }
+  if (!encryptionAvailable()) return { ok: false, message: "この端末では暗号化された報告書を読めません。" };
+  try {
+    const text = safeStorage.decryptString(Buffer.from(String(envelope.payload || ""), "base64"));
+    return { ok: true, text };
+  } catch {
+    return { ok: false, message: "報告書を復号できませんでした。" };
+  }
+});
+
 function backupCodec() {
   return {
     available() {

@@ -12,6 +12,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/app.test.js",
+    "test:electron": "electron tests/electron-integration.test.js",
     "build:win": "electron-builder --win",
     "build:mac": "electron-builder --mac",
     "build": "electron-builder"

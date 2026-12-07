@@ -9,9 +9,10 @@ import { fillBlankIdentity, matchPatientReports } from "./report-link.js";
 import { applyTherapistToReport, patientQueryFromSearch, resolveTherapistInfo } from "./launch-params.js";
 import { normalizeSurveyProfile, placeComment } from "./survey-mapper.js";
 import { createBackupController, reportsForRestore } from "./backup-manager.js";
-import { createBackupDesk, createSyncFolderControls } from "./storage-sync-ui.js";
+import { createBackupDesk, createJsonTransfer, createSyncFolderControls } from "./storage-sync-ui.js";
 import { createPhotoBoard } from "./photo-card-renderer.js";
-import { createPrintFlow, fillChoiceFields, fillMeasureFields, fillSavedReportList } from "./print-dom-builder.js";
+import { createPrintFlow } from "./print-dom-builder.js";
+import { fillChoiceFields, fillMeasureFields, fillSavedReportList, h } from "./form-ui-builder.js";
 import {
   CARE_LEVELS,
   MEASUREMENT_GROUPS,
@@ -97,20 +98,6 @@ let importingPhotos = false;
 let listCache = [];
 let listReturnFocus = null;
 let markerReturnFocus = null;
-function h(tag, attrs = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (value == null || value === false) continue;
-    if (key === "class") node.className = String(value);
-    else node.setAttribute(key, value === true ? "" : String(value));
-  }
-  const list = Array.isArray(children) ? children : [children];
-  for (const child of list) {
-    if (child == null || child === false) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return node;
-}
 function createId() {
   if (globalThis.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
   return `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -344,7 +331,8 @@ function updateHeading() {
   document.getElementById("current-patient").textContent = name ? `${name} 様` : "新しい報告書";
 }
 function syncModalLock() {
-  const anyOpen = !listModal.hidden || !settingsModal.hidden || !markerModal.hidden || !cropModal.hidden;
+  const passwordModal = document.getElementById("export-password-modal");
+  const anyOpen = !listModal.hidden || !settingsModal.hidden || !markerModal.hidden || !cropModal.hidden || Boolean(passwordModal && !passwordModal.hidden);
   document.body.classList.toggle("modal-open", anyOpen);
 }
 function buildChoices() {
@@ -484,6 +472,14 @@ const backupDesk = createBackupDesk({
   h,
   existingIds: async () => (await db.getAllReports()).map((item) => item.id),
   restoreReports,
+});
+const jsonTransfer = createJsonTransfer({
+  toast,
+  flushSave,
+  loadReports: () => db.getAllReports(),
+  parseReports: parseBackup,
+  restoreReports,
+  onToggle: syncModalLock,
 });
 const syncFolders = createSyncFolderControls({
   readFolder: () => readLocal(LS_SYNC_PDF_FOLDER),
@@ -648,8 +644,8 @@ async function openList(prefill = "") {
   }
   try {
     listCache = await db.getAllReports();
-  } catch {
-    toast("一覧を読み込めませんでした。", "error");
+  } catch (error) {
+    toast((error && error.message) || "一覧を読み込めませんでした。", "error");
     return;
   }
   const search = document.getElementById("list-search");
@@ -714,45 +710,9 @@ async function deleteById(id) {
   else hintExistingPatient(report.patientId.trim());
   toast("報告書を削除しました。");
 }
-function timestampForFile(date = new Date()) {
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
-}
-function downloadJson(filename, data) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-async function exportBackup() {
-  const ok = await flushSave();
-  if (ok === false) return;
-  let all = [];
-  try {
-    all = await db.getAllReports();
-  } catch {
-    toast("バックアップを読み出せませんでした。", "error");
-    return;
-  }
-  if (!all.length) {
-    toast("保存済みの報告書がありません。");
-    return;
-  }
-  downloadJson(`reha-home-visit-backup-${timestampForFile()}.json`, {
-    app: "reha-home-visit",
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    reports: all,
-  });
-  toast(`${all.length}件を書き出しました。`);
-}
-function parseBackup(text) {
-  const data = JSON.parse(text);
-  const list = Array.isArray(data) ? data : data && data.reports;
+function parseBackup(data) {
+  const source = typeof data === "string" ? JSON.parse(data) : data;
+  const list = Array.isArray(source) ? source : source && source.reports;
   if (!Array.isArray(list)) throw new Error("形式が違います");
   const map = new Map();
   for (const item of list) {
@@ -760,16 +720,6 @@ function parseBackup(text) {
     map.set(normalized.id, normalized);
   }
   return [...map.values()];
-}
-async function importBackup(file) {
-  let reports;
-  try {
-    reports = parseBackup(await file.text());
-  } catch {
-    toast("JSONを読み取れませんでした。バックアップファイルか確認してください。", "error");
-    return;
-  }
-  return restoreReports(reports);
 }
 async function restoreReports(reports, mode) {
   if (!reports.length) {
@@ -867,7 +817,7 @@ function bindEvents() {
       if (action === "new") createAndSwitch();
       else if (action === "list") openList();
       else if (action === "settings") openSettings();
-      else if (action === "export") exportBackup();
+      else if (action === "export") jsonTransfer.exportJson();
       else if (action === "import") importInput.click();
       else if (action === "preview") setPreviewMode(!document.body.classList.contains("print-preview"));
       else if (action === "field-sheet") printFieldSheet();
@@ -936,7 +886,7 @@ function bindEvents() {
   importInput.addEventListener("change", () => {
     const file = importInput.files && importInput.files[0];
     importInput.value = "";
-    if (file) importBackup(file);
+    if (file) jsonTransfer.importFile(file);
   });
 
   document.addEventListener("keydown", (event) => {
@@ -952,6 +902,8 @@ function bindEvents() {
       return;
     }
     if (event.key === "Escape") {
+      const passwordModal = document.getElementById("export-password-modal");
+      if (passwordModal && !passwordModal.hidden) return;
       if (!markerModal.hidden) {
         marker.requestClose();
         return;

@@ -46,4 +46,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   openAutoBackupFolder() {
     return ipcRenderer.invoke("open-auto-backup-folder");
   },
+  encryptionAvailable() {
+    return ipcRenderer.invoke("encryption-available");
+  },
+  encryptSensitiveData(plain) {
+    return ipcRenderer.invoke("encrypt-sensitive-data", plain);
+  },
+  decryptSensitiveData(envelope) {
+    return ipcRenderer.invoke("decrypt-sensitive-data", envelope);
+  },
 });

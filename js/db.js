@@ -52,28 +52,85 @@ function withStore(mode, fn) {
   );
 }
 
-export function putReport(report) {
+function activeApi() {
+  if (typeof window === "undefined" || !window.electronAPI) return null;
+  return window.electronAPI;
+}
+
+async function encryptWithApi(plain) {
+  const api = activeApi();
+  if (!api || typeof api.encryptSensitiveData !== "function") return { available: false };
+  return api.encryptSensitiveData(plain);
+}
+
+async function decryptWithApi(envelope) {
+  const api = activeApi();
+  if (!api || typeof api.decryptSensitiveData !== "function") {
+    return { ok: false, message: "この端末では暗号化された報告書を読めません。" };
+  }
+  return api.decryptSensitiveData(envelope);
+}
+
+/** 暗号化できるときだけ本体を封筒にする。索引用の id・患者ID・更新時刻は残す。 */
+export async function protectReport(report, encrypt = encryptWithApi) {
+  if (!report || typeof report !== "object" || Array.isArray(report)) return report;
+  if (report.encrypted === true && report.payload && !("patientName" in report)) return report;
+  if (typeof encrypt !== "function") return report;
+  const result = await encrypt(JSON.stringify(report));
+  if (!result || result.available === false) return report;
+  if (result.ok === false || !result.envelope || !result.envelope.payload) {
+    throw new Error((result && result.message) || "報告書を暗号化できませんでした。");
+  }
+  return {
+    id: report.id,
+    patientId: report.patientId == null ? "" : String(report.patientId),
+    updatedAt: report.updatedAt,
+    encrypted: true,
+    format: result.envelope.format || "electron-safeStorage-v1",
+    payload: result.envelope.payload,
+  };
+}
+
+/** 封筒なら復号し、以前の平文レコードはそのまま返す。 */
+export async function revealReport(row, decrypt = decryptWithApi) {
+  if (!row || typeof row !== "object" || row.encrypted !== true) return row;
+  if (typeof decrypt !== "function") throw new Error("この端末では暗号化された報告書を読めません。");
+  const result = await decrypt({ encrypted: true, format: row.format, payload: row.payload });
+  if (!result || result.ok === false || typeof result.text !== "string") {
+    throw new Error((result && result.message) || "報告書を復号できませんでした。");
+  }
+  const data = JSON.parse(result.text);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("報告書を復号できませんでした。");
+  return data;
+}
+
+export async function putReport(report) {
+  const stored = await protectReport(report);
   return withStore("readwrite", (store) => {
-    store.put(report);
+    store.put(stored);
   });
 }
 
-export function putReports(reports) {
+export async function putReports(reports) {
+  const stored = [];
+  for (const report of reports) stored.push(await protectReport(report));
   return withStore("readwrite", (store) => {
-    for (const report of reports) store.put(report);
+    for (const report of stored) store.put(report);
   });
 }
 
 export function getReport(id) {
-  return openDB().then(
-    (db) =>
-      new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readonly");
-        const request = tx.objectStore(STORE).get(id);
-        request.onsuccess = () => resolve(request.result || null);
-        request.onerror = () => reject(request.error || new Error("読み込みに失敗しました"));
-      }),
-  );
+  return openDB()
+    .then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE, "readonly");
+          const request = tx.objectStore(STORE).get(id);
+          request.onsuccess = () => resolve(request.result || null);
+          request.onerror = () => reject(request.error || new Error("読み込みに失敗しました"));
+        }),
+    )
+    .then((row) => revealReport(row));
 }
 
 /** updatedAt インデックスを新しい順にたどる。 */
@@ -95,7 +152,11 @@ export function getAllReports() {
         };
         request.onerror = () => reject(request.error || new Error("一覧の取得に失敗しました"));
       }),
-  );
+  ).then(async (rows) => {
+    const opened = [];
+    for (const row of rows) opened.push(await revealReport(row));
+    return opened;
+  });
 }
 
 /** patientId インデックスで同一患者の報告書を取る。 */
@@ -108,7 +169,11 @@ export function getReportsByPatientId(patientId) {
         request.onsuccess = () => resolve(request.result || []);
         request.onerror = () => reject(request.error || new Error("検索に失敗しました"));
       }),
-  );
+  ).then(async (rows) => {
+    const opened = [];
+    for (const row of rows) opened.push(await revealReport(row));
+    return opened;
+  });
 }
 
 export function deleteReport(id) {

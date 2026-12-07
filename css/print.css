@@ -128,6 +128,12 @@ body.print-preview .print-root {
   page-break-inside: avoid;
 }
 
+.print-proposal,
+.print-findings {
+  break-inside: auto;
+  page-break-inside: auto;
+}
+
 .print-measure th.place {
   width: 32mm;
   background: #f3f4f6;

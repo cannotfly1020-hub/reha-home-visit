@@ -1,4 +1,6 @@
-/** データ管理モーダルの退避先・復元と、連携PDFフォルダの操作。印刷DOMは扱わない。 */
+/** データ管理モーダルの退避先・復元・手動JSONと、連携PDFフォルダの操作。印刷DOMは扱わない。 */
+
+import { isEncryptedExport, openExportPayload, sealExportPayload } from "./export-crypto.js";
 
 export function fillAutoBackupList(container, rows, h) {
   container.replaceChildren();
@@ -46,6 +48,22 @@ export function createBackupDesk(ctx) {
     if (timeEl) timeEl.textContent = at ? ctx.formatWhen(at) : "まだありません";
     const clearButton = document.getElementById("backup-clear");
     if (clearButton) clearButton.hidden = !folder;
+    showEncryptionWarning();
+  }
+
+  function showEncryptionWarning() {
+    const el = document.getElementById("os-encryption-warning");
+    if (!el) return;
+    const api = window.electronAPI;
+    if (!api || typeof api.encryptionAvailable !== "function") {
+      el.hidden = false;
+      return;
+    }
+    api.encryptionAvailable().then((result) => {
+      el.hidden = Boolean(result && result.available);
+    }).catch(() => {
+      el.hidden = false;
+    });
   }
 
   function hideChoice() {
@@ -251,4 +269,146 @@ export function createSyncFolderControls(ctx) {
   }
 
   return { render, loadDefault, choose, reset, open };
+}
+
+export function createJsonTransfer(ctx) {
+  let resolver = null;
+  let allowEmpty = true;
+
+  function box() {
+    return document.getElementById("export-password-modal");
+  }
+
+  function finish(value) {
+    const modal = box();
+    if (modal) modal.hidden = true;
+    if (typeof ctx.onToggle === "function") ctx.onToggle();
+    const done = resolver;
+    resolver = null;
+    if (done) done(value);
+  }
+
+  function submit() {
+    const value = document.getElementById("export-password-input").value;
+    if (!allowEmpty && !value) {
+      document.getElementById("export-password-message").textContent = "パスワードを入力してください。";
+      return;
+    }
+    finish(value);
+  }
+
+  function bind() {
+    const modal = box();
+    if (!modal || modal.dataset.bound === "1") return;
+    modal.dataset.bound = "1";
+    modal.addEventListener("click", (event) => {
+      if (event.target.closest("[data-password-cancel]")) finish(null);
+      else if (event.target.closest("[data-password-ok]")) submit();
+    });
+    modal.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        finish(null);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        submit();
+      }
+    });
+  }
+
+  function ask({ title, message, allowBlank }) {
+    bind();
+    const modal = box();
+    if (!modal) return Promise.resolve(allowBlank ? "" : null);
+    allowEmpty = Boolean(allowBlank);
+    document.getElementById("export-password-title").textContent = title;
+    document.getElementById("export-password-message").textContent = message;
+    const input = document.getElementById("export-password-input");
+    input.value = "";
+    modal.hidden = false;
+    if (typeof ctx.onToggle === "function") ctx.onToggle();
+    input.focus();
+    return new Promise((resolve) => {
+      resolver = resolve;
+    });
+  }
+
+  function download(filename, data) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function stamp(date = new Date()) {
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+  }
+
+  async function exportJson() {
+    const ok = await ctx.flushSave();
+    if (ok === false) return;
+    let reports = [];
+    try {
+      reports = await ctx.loadReports();
+    } catch (error) {
+      ctx.toast((error && error.message) || "バックアップを読み出せませんでした。", "error");
+      return;
+    }
+    if (!reports.length) {
+      ctx.toast("保存済みの報告書がありません。");
+      return;
+    }
+    const password = await ask({
+      title: "JSONを書き出す",
+      message: "パスワードを入れると AES-GCM で暗号化します。空欄のまま決定すると、従来の平文JSONを書き出します。",
+      allowBlank: true,
+    });
+    if (password == null) return;
+    const packed = await sealExportPayload(
+      { app: "reha-home-visit", version: 1, exportedAt: new Date().toISOString(), reports },
+      password,
+    );
+    download(`reha-home-visit-backup-${stamp()}.json`, packed);
+    ctx.toast(password ? `${reports.length}件を暗号化して書き出しました。` : `${reports.length}件を書き出しました。`);
+  }
+
+  async function importFile(file) {
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      ctx.toast("JSONを読み取れませんでした。バックアップファイルか確認してください。", "error");
+      return;
+    }
+    if (isEncryptedExport(data)) {
+      const password = await ask({
+        title: "暗号化したJSONを開く",
+        message: "書き出したときのパスワードを入力してください。",
+        allowBlank: false,
+      });
+      if (password == null) return;
+      const opened = await openExportPayload(data, password);
+      if (!opened.ok) {
+        ctx.toast(opened.message, "error");
+        return;
+      }
+      data = opened.data;
+    }
+    let reports;
+    try {
+      reports = ctx.parseReports(data);
+    } catch {
+      ctx.toast("JSONを読み取れませんでした。バックアップファイルか確認してください。", "error");
+      return;
+    }
+    return ctx.restoreReports(reports);
+  }
+
+  return { exportJson, importFile };
 }

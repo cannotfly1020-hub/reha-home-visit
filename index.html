@@ -311,6 +311,7 @@
           <button type="button" class="btn btn-secondary" data-settings-close>閉じる</button>
         </div>
         <div class="settings-body">
+          <p id="os-encryption-warning" class="hint" role="status">⚠️ この端末ではOS暗号化が利用できないため平文で保存されます</p>
           <section>
             <h3>自動バックアップ</h3>
             <p id="backup-browser-note" class="hint">
@@ -454,6 +455,27 @@
         <div class="modal-foot">
           <button type="button" class="btn btn-secondary" data-crop-action="reset">元の画像に戻す</button>
           <button type="button" class="btn btn-primary" data-crop-action="apply">トリミングを確定</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="export-password-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="export-password-title">
+      <div class="modal-backdrop" data-password-cancel></div>
+      <div class="modal-panel settings-panel">
+        <div class="modal-head">
+          <h2 id="export-password-title">JSONを書き出す</h2>
+          <button type="button" class="btn btn-secondary" data-password-cancel>閉じる</button>
+        </div>
+        <div class="settings-body">
+          <p id="export-password-message" class="hint"></p>
+          <label class="field">
+            <span>パスワード</span>
+            <input id="export-password-input" type="password" autocomplete="off" />
+          </label>
+          <div class="settings-actions">
+            <button type="button" class="btn btn-primary" data-password-ok>決定</button>
+            <button type="button" class="btn btn-secondary" data-password-cancel>やめる</button>
+          </div>
         </div>
       </div>
     </div>

@@ -1021,6 +1021,12 @@ test("長い氏名と所見と横並び写真は印字DOMに残り、A4の枠を
   assert.match(css, /\.print-photo-table\s*\{[^}]*table-layout:\s*fixed;/s);
   assert.match(css, /\.print-photo-img img\s*\{[^}]*max-width:\s*100%;[\s\S]*object-fit:\s*contain;/);
   assert.match(css, /\.print-photo-img \.print-photo-pair img\s*\{[^}]*max-width:\s*100%;[\s\S]*object-fit:\s*contain;/s);
+  const proposalNode = nodes.find((node) => node.className === "print-prose print-proposal");
+  const findingsNode = nodes.find((node) => node.className === "print-prose print-findings");
+  assert.ok(proposalNode);
+  assert.ok(findingsNode);
+  assert.match(css, /\.print-photo-table,[\s\S]*break-inside:\s*avoid;/);
+  assert.match(css, /\.print-proposal,\s*\.print-findings\s*\{[^}]*break-inside:\s*auto;\s*page-break-inside:\s*auto;/);
 });
 
 test("印刷モジュールは連携フォルダの操作を持たず、分割ファイルが肥大化していない", () => {
@@ -1039,4 +1045,66 @@ test("印刷モジュールは連携フォルダの操作を持たず、分割�
   assert.ok(read("js/app.js").split("\n").length < 1300);
   const pkg = JSON.parse(read("package.json"));
   assert.ok(pkg.build.files.includes("js/**/*"));
+  assert.equal(printDom.includes("fillMeasureFields"), false);
+  assert.equal(printDom.includes("fillSavedReportList"), false);
+  assert.ok(read("js/form-ui-builder.js").includes("fillMeasureFields"));
+  assert.ok(read("js/form-ui-builder.js").includes("fillSavedReportList"));
+  assert.ok(read("js/form-ui-builder.js").split("\n").length < 180);
+  assert.ok(printDom.split("\n").length < 460, printDom.split("\n").length);
+});
+
+test("手動JSONはパスワードで往復でき、空欄なら平文のまま読める", async () => {
+  const { isEncryptedExport, openExportPayload, sealExportPayload } = await load("js/export-crypto.js");
+  const body = { app: "reha-home-visit", version: 1, reports: [{ id: "r1", patientName: "山田 太郎" }] };
+  const plain = await sealExportPayload(body, "");
+  assert.equal(plain.encrypted, undefined);
+  assert.equal(plain.reports[0].patientName, "山田 太郎");
+  const openedPlain = await openExportPayload(plain, "");
+  assert.equal(openedPlain.ok, true);
+  assert.equal(openedPlain.data.reports[0].id, "r1");
+
+  const sealed = await sealExportPayload(body, "secret-pass");
+  assert.equal(isEncryptedExport(sealed), true);
+  assert.equal(JSON.stringify(sealed).includes("山田"), false);
+  const opened = await openExportPayload(sealed, "secret-pass");
+  assert.equal(opened.ok, true);
+  assert.equal(opened.data.reports[0].patientName, "山田 太郎");
+  const wrong = await openExportPayload(sealed, "nope");
+  assert.equal(wrong.ok, false);
+  const missing = await openExportPayload(sealed, "");
+  assert.equal(missing.ok, false);
+});
+
+test("作業中の報告書は暗号化封筒と平文レコードの両方を復元できる", async () => {
+  const { protectReport, revealReport } = await load("js/db.js");
+  const report = { id: "r1", patientId: "P1", patientName: "山田 太郎", updatedAt: 10, housingProposal: "手すり" };
+  const codec = {
+    async encrypt(plain) {
+      return { ok: true, available: true, envelope: { encrypted: true, format: "electron-safeStorage-v1", payload: Buffer.from(`ENC:${plain}`, "utf8").toString("base64") } };
+    },
+    async decrypt(envelope) {
+      const text = Buffer.from(envelope.payload, "base64").toString("utf8");
+      if (!text.startsWith("ENC:")) return { ok: false, message: "復号できません" };
+      return { ok: true, text: text.slice(4) };
+    },
+  };
+  const stored = await protectReport(report, codec.encrypt);
+  assert.equal(stored.encrypted, true);
+  assert.equal(stored.id, "r1");
+  assert.equal(stored.patientId, "P1");
+  assert.equal(JSON.stringify(stored).includes("山田"), false);
+  const opened = await revealReport(stored, codec.decrypt);
+  assert.equal(opened.patientName, "山田 太郎");
+  assert.equal(opened.housingProposal, "手すり");
+  const legacy = await revealReport(report, codec.decrypt);
+  assert.equal(legacy.patientName, "山田 太郎");
+  const skipped = await protectReport(report, async () => ({ available: false }));
+  assert.equal(skipped.patientName, "山田 太郎");
+  assert.equal(skipped.encrypted, undefined);
+  await assert.rejects(() => revealReport(stored, null), /暗号化された報告書を読めません/);
+  assert.match(read("main.js"), /encrypt-sensitive-data/);
+  assert.match(read("main.js"), /decrypt-sensitive-data/);
+  assert.match(read("preload.js"), /encryptSensitiveData/);
+  assert.match(read("index.html"), /この端末ではOS暗号化が利用できないため平文で保存されます/);
+  assert.match(read("js/storage-sync-ui.js"), /encryptionAvailable/);
 });

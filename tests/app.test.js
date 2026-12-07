@@ -290,7 +290,7 @@ test("同じ患者の既存報告書を優先し、PDF名は患者ごとに1つ"
   assert.match(html, /📄 PDF保存/);
   assert.match(html, /🖨️ 印刷/);
   assert.match(read("js/print-dom-builder.js"), /保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）/);
-  assert.match(read("js/app.js"), /matchPatientReports/);
+  assert.match(read("js/report-actions.js"), /matchPatientReports/);
   assert.match(main, /printToPDF/);
   assert.match(main, /RehaHomeVisitReports/);
   assert.match(main, /mkdirSync\(dir,\s*\{\s*recursive:\s*true\s*\}\)/);
@@ -450,13 +450,14 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
   assert.doesNotMatch(blank, /is-checked/);
 
   const app = read("js/app.js");
+  const actions = read("js/report-actions.js");
   const main = read("main.js");
   const htmlFile = read("index.html");
   const css = read("css/print.css");
   assert.match(htmlFile, /id="btn-print-field-sheet"/);
   assert.match(htmlFile, /現場持ち出し用の手書き調査票（A4縦1枚）を印刷/);
-  assert.match(app, /autoPrint === "fieldSheet"/);
-  assert.match(app, /duplicate && !printSheet/);
+  assert.match(actions, /autoPrint === "fieldSheet"/);
+  assert.match(actions, /duplicate && !printSheet/);
   assert.match(read("js/print-dom-builder.js"), /preparePrintSurface\(\)/);
   assert.match(app, /history\.replaceState/);
   const { parseProtocolUrl } = await load("js/launch-params.js");
@@ -591,7 +592,7 @@ test("コールドスタートの初期データは2経路でも現場調査票�
   assert.match(main, /did-finish-load[\s\S]*takeLaunchPayload\(\)/);
   assert.match(main, /get-initial-patient-data", \(\) => takeLaunchPayload\(\)/);
   assert.match(main, /if \(!pageReady\)/);
-  assert.match(app, /skipDuplicateInitialLaunch\(query, queued\)/);
+  assert.match(read("js/report-actions.js"), /skipDuplicateInitialLaunch\(query, queued\)/);
 });
 
 test("担当者の職種はURLの指定が優先され、氏名だけのときは保存済み職種を使わない", async () => {
@@ -898,9 +899,12 @@ test("A4の有効印字領域に収まり、報告書と現場調査表の印字
   assert.ok(collect(card).some((node) => node.className === "photo-slot"));
 });
 
-test("app.js は描画を分けて 1300 行未満になっている", () => {
+test("app.js は保存と印刷の呼び出しを分けて 850 行以下になっている", () => {
   const count = read("js/app.js").split("\n").length;
-  assert.ok(count < 1300, `js/app.js は ${count} 行`);
+  assert.ok(count <= 850, `js/app.js は ${count} 行`);
+  assert.match(read("js/report-actions.js"), /function saveNow|async function saveNow/);
+  assert.match(read("js/report-actions.js"), /savePdfFile/);
+  assert.match(read("js/report-actions.js"), /executeFieldSheetPrint/);
 });
 
 test("暗号化エンベロープは復号でき、旧平文も読め、複製は別IDになる", async () => {
@@ -1042,7 +1046,7 @@ test("印刷モジュールは連携フォルダの操作を持たず、分割�
   assert.ok(printDom.split("\n").length < 560, printDom.split("\n").length);
   assert.ok(printCtl.split("\n").length < 80);
   assert.ok(storage.split("\n").length < 420);
-  assert.ok(read("js/app.js").split("\n").length < 1300);
+  assert.ok(read("js/app.js").split("\n").length <= 850);
   const pkg = JSON.parse(read("package.json"));
   assert.ok(pkg.build.files.includes("js/**/*"));
   assert.equal(printDom.includes("fillMeasureFields"), false);
@@ -1076,7 +1080,7 @@ test("手動JSONはパスワードで往復でき、空欄なら平文のまま�
 });
 
 test("作業中の報告書は暗号化封筒と平文レコードの両方を復元できる", async () => {
-  const { protectReport, revealReport } = await load("js/db.js");
+  const { patientIdHash, protectReport, reportsMatchingPatientId, revealReport } = await load("js/db.js");
   const report = { id: "r1", patientId: "P1", patientName: "山田 太郎", updatedAt: 10, housingProposal: "手すり" };
   const codec = {
     async encrypt(plain) {
@@ -1091,7 +1095,16 @@ test("作業中の報告書は暗号化封筒と平文レコードの両方を�
   const stored = await protectReport(report, codec.encrypt);
   assert.equal(stored.encrypted, true);
   assert.equal(stored.id, "r1");
-  assert.equal(stored.patientId, "P1");
+  assert.equal(Object.hasOwn(stored, "patientId"), false);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("P1"));
+  const hex = [...new Uint8Array(digest)].map((part) => part.toString(16).padStart(2, "0")).join("");
+  assert.equal(stored.patientIdHash, hex);
+  assert.equal(await patientIdHash("P1"), hex);
+  assert.notEqual(await patientIdHash("P9"), hex);
+  const plainRow = { id: "old", patientId: "P1", patientName: "山田 太郎" };
+  const other = { id: "no", patientId: "P9", patientName: "佐藤" };
+  const matched = await reportsMatchingPatientId([stored, plainRow, other], "P1");
+  assert.deepEqual(matched.map((item) => item.id).sort(), ["old", "r1"]);
   assert.equal(JSON.stringify(stored).includes("山田"), false);
   const opened = await revealReport(stored, codec.decrypt);
   assert.equal(opened.patientName, "山田 太郎");

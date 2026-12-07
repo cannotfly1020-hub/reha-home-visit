@@ -1,7 +1,7 @@
 /** IndexedDB。データベース名 RehaHomeVisitDB / ストア reports。 */
 
 const DB_NAME = "RehaHomeVisitDB";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE = "reports";
 
 let dbPromise = null;
@@ -16,11 +16,12 @@ export function openDB() {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE)) {
-        const store = db.createObjectStore(STORE, { keyPath: "id" });
-        store.createIndex("patientId", "patientId", { unique: false });
-        store.createIndex("updatedAt", "updatedAt", { unique: false });
-      }
+      const store = db.objectStoreNames.contains(STORE)
+        ? request.transaction.objectStore(STORE)
+        : db.createObjectStore(STORE, { keyPath: "id" });
+      if (!store.indexNames.contains("patientId")) store.createIndex("patientId", "patientId", { unique: false });
+      if (!store.indexNames.contains("updatedAt")) store.createIndex("updatedAt", "updatedAt", { unique: false });
+      if (!store.indexNames.contains("patientIdHash")) store.createIndex("patientIdHash", "patientIdHash", { unique: false });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error("データベースを開けません"));
@@ -71,7 +72,29 @@ async function decryptWithApi(envelope) {
   return api.decryptSensitiveData(envelope);
 }
 
-/** 暗号化できるときだけ本体を封筒にする。索引用の id・患者ID・更新時刻は残す。 */
+export async function patientIdHash(patientId) {
+  const bytes = new TextEncoder().encode(String(patientId ?? ""));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((part) => part.toString(16).padStart(2, "0")).join("");
+}
+
+/** ハッシュ済みレコードは patientIdHash、旧レコードは平文の patientId で一致させる。 */
+export async function reportsMatchingPatientId(rows, patientId) {
+  const hash = await patientIdHash(patientId);
+  const seen = new Set();
+  const matched = [];
+  for (const row of rows || []) {
+    if (!row || seen.has(row.id)) continue;
+    const byHash = typeof row.patientIdHash === "string" && row.patientIdHash.length > 0 && row.patientIdHash === hash;
+    const byPlain = !byHash && row.patientId === patientId;
+    if (!byHash && !byPlain) continue;
+    seen.add(row.id);
+    matched.push(row);
+  }
+  return matched;
+}
+
+/** 暗号化できるときだけ本体を封筒にする。検索用の患者IDはハッシュだけを残す。 */
 export async function protectReport(report, encrypt = encryptWithApi) {
   if (!report || typeof report !== "object" || Array.isArray(report)) return report;
   if (report.encrypted === true && report.payload && !("patientName" in report)) return report;
@@ -83,7 +106,7 @@ export async function protectReport(report, encrypt = encryptWithApi) {
   }
   return {
     id: report.id,
-    patientId: report.patientId == null ? "" : String(report.patientId),
+    patientIdHash: await patientIdHash(report.patientId == null ? "" : String(report.patientId)),
     updatedAt: report.updatedAt,
     encrypted: true,
     format: result.envelope.format || "electron-safeStorage-v1",
@@ -159,21 +182,34 @@ export function getAllReports() {
   });
 }
 
-/** patientId インデックスで同一患者の報告書を取る。 */
-export function getReportsByPatientId(patientId) {
+function readIndex(indexName, key) {
   return openDB().then(
     (db) =>
       new Promise((resolve, reject) => {
         const tx = db.transaction(STORE, "readonly");
-        const request = tx.objectStore(STORE).index("patientId").getAll(patientId);
+        const index = tx.objectStore(STORE).indexNames.contains(indexName) ? tx.objectStore(STORE).index(indexName) : null;
+        if (!index) {
+          resolve([]);
+          return;
+        }
+        const request = index.getAll(key);
         request.onsuccess = () => resolve(request.result || []);
         request.onerror = () => reject(request.error || new Error("検索に失敗しました"));
       }),
-  ).then(async (rows) => {
-    const opened = [];
-    for (const row of rows) opened.push(await revealReport(row));
-    return opened;
-  });
+  );
+}
+
+/** 新しいハッシュ索引と、以前の平文 patientId 索引の両方から取る。 */
+export function getReportsByPatientId(patientId) {
+  const key = String(patientId ?? "");
+  return Promise.all([readIndex("patientId", key), patientIdHash(key).then((hash) => readIndex("patientIdHash", hash))]).then(
+    async ([legacy, hashed]) => {
+      const rows = await reportsMatchingPatientId([...(legacy || []), ...(hashed || [])], key);
+      const opened = [];
+      for (const row of rows) opened.push(await revealReport(row));
+      return opened;
+    },
+  );
 }
 
 export function deleteReport(id) {

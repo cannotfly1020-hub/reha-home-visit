@@ -4,11 +4,10 @@ import { createCanvasMarker } from "./canvas-marker.js";
 import { createCropper } from "./cropper.js";
 import { normalizePhoto } from "./photo-model.js";
 import { createFieldSheetController, withFieldSheetPrint } from "./field-sheet-session.js";
-import { launchSignature, skipDuplicateInitialLaunch } from "./launch-once.js";
-import { fillBlankIdentity, matchPatientReports } from "./report-link.js";
-import { applyTherapistToReport, patientQueryFromSearch, resolveTherapistInfo } from "./launch-params.js";
+import { patientQueryFromSearch, resolveTherapistInfo } from "./launch-params.js";
 import { normalizeSurveyProfile, placeComment } from "./survey-mapper.js";
-import { createBackupController, reportsForRestore } from "./backup-manager.js";
+import { createBackupController } from "./backup-manager.js";
+import { createReportActions } from "./report-actions.js";
 import { createBackupDesk, createJsonTransfer, createSyncFolderControls } from "./storage-sync-ui.js";
 import { createPhotoBoard } from "./photo-card-renderer.js";
 import { createPrintFlow } from "./print-dom-builder.js";
@@ -88,7 +87,7 @@ const fieldSheetSession = createFieldSheetController({
     renderPrint();
   },
   runPrint() {
-    return executeFieldSheetPrint();
+    return actions.executeFieldSheetPrint();
   },
 });
 let hintTimer = 0;
@@ -385,60 +384,76 @@ function syncSeparateButton() {
 function markDirty() {
   dirty = true;
   saveVersion += 1;
-  scheduleSave();
+  actions.scheduleSave();
   schedulePreviewRefresh();
 }
-function scheduleSave() {
-  setSaveState("pending", "自動保存 保存待ち");
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = 0;
-    enqueueSave();
-  }, AUTOSAVE_MS);
-}
-function enqueueSave() {
-  const run = () => saveNow();
-  saveChain = saveChain.then(run, run);
-  return saveChain;
-}
-function flushSave() {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = 0;
-  }
-  return enqueueSave();
-}
-async function saveNow() {
-  if (!report || !dirty) {
-    if (report && currentPersisted) showSaved(report.updatedAt);
-    else if (report) setSaveState("idle", "自動保存 待機");
-    return true;
-  }
-  const versionAtStart = saveVersion;
-  const savingId = report.id;
-  report.updatedAt = Date.now();
-  const copy = cloneReport(report);
-  setSaveState("saving", "自動保存 保存中…");
-  try {
-    await db.putReport(copy);
-    scheduleAutoBackup();
-  } catch (error) {
-    console.error(error && error.name ? error.name : "save failed");
-    if (report && report.id === savingId) setSaveState("error", "自動保存に失敗");
-    toast("保存に失敗しました。写真が多すぎるか、ブラウザの保存領域がいっぱいの可能性があります。", "error");
-    return false;
-  }
-  if (!report || report.id !== savingId) return true;
-  currentPersisted = true;
-  if (saveVersion === versionAtStart) {
-    dirty = false;
-    showSaved(copy.updatedAt);
-  } else if (!saveTimer) {
-    scheduleSave();
-  }
-  hintExistingPatient(report.patientId.trim());
-  return true;
-}
+const actions = createReportActions({
+  db,
+  autosaveMs: AUTOSAVE_MS,
+  roles: THERAPIST_ROLES,
+  participants: PARTICIPANTS,
+  toast,
+  setSaveState,
+  showSaved,
+  scheduleAutoBackup,
+  hintExistingPatient,
+  applyReport,
+  createNewReport,
+  cloneReport,
+  createId,
+  normalizeReport,
+  getReport: () => report,
+  isDirty: () => dirty,
+  setDirty(value) { dirty = value; },
+  isPersisted: () => currentPersisted,
+  setPersisted(value) { currentPersisted = value; },
+  getSaveVersion: () => saveVersion,
+  getSaveTimer: () => saveTimer,
+  setSaveTimer(value) { saveTimer = value; },
+  getSaveChain: () => saveChain,
+  setSaveChain(value) { saveChain = value; },
+  markDirty,
+  renderPrint,
+  printFieldSheet,
+  closeList,
+  openList,
+  openSettings,
+  closeSettings,
+  exportJson: () => jsonTransfer.exportJson(),
+  importFile: (file) => jsonTransfer.importFile(file),
+  importInput: () => importInput,
+  setPreviewMode,
+  applyMeasuresToAll,
+  syncChoose: () => syncFolders.choose(),
+  syncReset: () => syncFolders.reset(),
+  syncOpen: () => syncFolders.open(),
+  backupChoose: () => backupDesk.choose(),
+  backupClear: () => backupDesk.clear(),
+  backupRefresh: () => backupDesk.refreshList(),
+  backupOpenFolder: () => backupDesk.openFolder(),
+  backupOverwrite: () => backupDesk.chooseOverwrite(),
+  backupCopy: () => backupDesk.chooseCopy(),
+  backupCancel: () => backupDesk.cancelRestore(),
+  restoreBackupFile: (name) => backupDesk.restore(name),
+  runProtocolSample,
+  assignFromControl,
+  syncMeasureChips,
+  renderList,
+  loadById,
+  deleteById,
+  editor: () => editor,
+  photoBoard: () => photoBoard,
+  marker: () => marker,
+  markerModal: () => markerModal,
+  settingsModal: () => settingsModal,
+  listModal: () => listModal,
+  printRoot: () => printRoot,
+  getPrintFlow: () => printFlow,
+  readQuery,
+  queryFromObject,
+  mergeQuery,
+  applyQuery,
+});
 const backupJobs = createBackupController({
   debounceMs: BACKUP_DEBOUNCE_MS,
   isAvailable: () => backupDesk.available(),
@@ -471,14 +486,14 @@ const backupDesk = createBackupDesk({
   toast,
   h,
   existingIds: async () => (await db.getAllReports()).map((item) => item.id),
-  restoreReports,
+  restoreReports: (reports, mode) => actions.restoreReports(reports, mode),
 });
 const jsonTransfer = createJsonTransfer({
   toast,
-  flushSave,
+  flushSave: () => actions.flushSave(),
   loadReports: () => db.getAllReports(),
   parseReports: parseBackup,
-  restoreReports,
+  restoreReports: (reports, mode) => actions.restoreReports(reports, mode),
   onToggle: syncModalLock,
 });
 const syncFolders = createSyncFolderControls({
@@ -520,8 +535,8 @@ const SAMPLE_PATIENT = {
 };
 async function runProtocolSample() {
   closeSettings();
-  lastLaunchKey = "";
-  await openLinkedReport(SAMPLE_PATIENT);
+  actions.clearLaunchKey();
+  await actions.openLinkedReport(SAMPLE_PATIENT);
 }
 function schedulePreviewRefresh() {
   if (isPrintingFieldSheet) return;
@@ -638,7 +653,7 @@ function closeList() {
 async function openList(prefill = "") {
   listReturnFocus = document.activeElement;
   try {
-    await flushSave();
+    await actions.flushSave();
   } catch {
     /* saveNow 側で通知済み */
   }
@@ -666,31 +681,11 @@ async function loadById(id) {
     toast("報告書が見つかりません。", "error");
     return;
   }
-  const ok = await flushSave();
+  const ok = await actions.flushSave();
   if (ok === false) return;
   applyReport(normalizeReport(source), { persisted: true });
   closeList();
   toast("報告書を読み込みました。");
-}
-async function duplicateById(id) {
-  const source = await db.getReport(id);
-  if (!source) {
-    toast("複製元が見つかりません。", "error");
-    return;
-  }
-  const copy = normalizeReport(cloneReport(source));
-  copy.id = createId();
-  copy.createdAt = Date.now();
-  copy.updatedAt = Date.now();
-  try {
-    await db.putReport(copy);
-  } catch {
-    toast("複製を保存できませんでした。", "error");
-    return;
-  }
-  applyReport(copy, { persisted: true });
-  closeList();
-  toast("報告書を複製して開きました。");
 }
 async function deleteById(id) {
   const item = listCache.find((row) => row.id === id);
@@ -721,44 +716,6 @@ function parseBackup(data) {
   }
   return [...map.values()];
 }
-async function restoreReports(reports, mode) {
-  if (!reports.length) {
-    toast("報告書が入っていないファイルです。", "error");
-    return;
-  }
-  const chosen = mode === "copy" || mode === "overwrite" ? mode : "";
-  let next = reports;
-  if (chosen === "copy") {
-    const existing = await db.getAllReports();
-    next = reportsForRestore(reports, existing.map((item) => item.id), "copy", createId);
-  } else if (!chosen) {
-    const overlap = reports.some((item) => report && item.id === report.id);
-    const message = overlap
-      ? `${reports.length}件を復元します。編集中の報告書と同じIDがあるため、ファイルの内容で置き換わります。`
-      : `${reports.length}件を復元します。同じIDの報告書は上書きされます。`;
-    if (!window.confirm(message)) return;
-  }
-  try {
-    await flushSave();
-    await db.putReports(next);
-  } catch {
-    toast("復元に失敗しました。", "error");
-    return;
-  }
-  if (chosen === "copy") {
-    toast(`${next.length}件を別の報告書として追加しました。`);
-    hintExistingPatient(report.patientId.trim());
-    return;
-  }
-  toast(`${next.length}件を復元しました。`);
-  const replaced = next.some((item) => report && item.id === report.id);
-  if (replaced) {
-    const fresh = next.find((item) => item.id === report.id);
-    applyReport(normalizeReport(cloneReport(fresh)), { persisted: true });
-  } else {
-    hintExistingPatient(report.patientId.trim());
-  }
-}
 function syncPreviewButtons() {
   const on = document.body.classList.contains("print-preview");
   for (const button of document.querySelectorAll("[data-app='preview']")) {
@@ -775,167 +732,15 @@ function setPreviewMode(on) {
 }
 function renderPrint() {
   if (isPrintingFieldSheet) return;
-  renderReportDocument();
-}
-function renderReportDocument() {
-  printFlow.renderReportDocument();
+  actions.renderReportDocument();
 }
 
-async function preparePrintSurface(paint = renderPrint) {
-  return printFlow.preparePrintSurface(paint);
+function executeFieldSheetPrint() {
+  return actions.executeFieldSheetPrint();
 }
-
-async function savePdfFile() {
-  return printFlow.savePdfFile();
-}
-
-async function executeFieldSheetPrint() {
-  return printFlow.executeFieldSheetPrint();
-}
-
 async function printFieldSheet() {
   if (!report) return;
   await withFieldSheetPrint(fieldSheetState, executeFieldSheetPrint, renderPrint);
-}
-async function doPrint() {
-  return printFlow.doPrint();
-}
-
-async function createAndSwitch() {
-  const ok = await flushSave();
-  if (ok === false) return;
-  applyReport(createNewReport(), { persisted: false });
-  toast("新しい報告書を作成しました。");
-  document.getElementById("patient-name").focus();
-}
-function bindEvents() {
-  photoBoard.attach();
-  document.body.addEventListener("click", (event) => {
-    const appButton = event.target.closest("[data-app]");
-    if (appButton) {
-      const action = appButton.dataset.app;
-      if (action === "new") createAndSwitch();
-      else if (action === "list") openList();
-      else if (action === "settings") openSettings();
-      else if (action === "export") jsonTransfer.exportJson();
-      else if (action === "import") importInput.click();
-      else if (action === "preview") setPreviewMode(!document.body.classList.contains("print-preview"));
-      else if (action === "field-sheet") printFieldSheet();
-      else if (action === "print") doPrint();
-      else if (action === "save-pdf") savePdfFile();
-      else if (action === "new-from-patient") createSeparateFromPatient();
-      else if (action === "apply-measures") applyMeasuresToAll();
-      else if (action === "pick-sync-pdf") syncFolders.choose();
-      else if (action === "reset-sync-pdf") syncFolders.reset();
-      else if (action === "open-sync-pdf") syncFolders.open();
-      else if (action === "pick-backup") backupDesk.choose();
-      else if (action === "clear-backup") backupDesk.clear();
-      else if (action === "refresh-auto-backups") backupDesk.refreshList();
-      else if (action === "open-auto-backup-folder") backupDesk.openFolder();
-      else if (action === "restore-overwrite") backupDesk.chooseOverwrite();
-      else if (action === "restore-copy") backupDesk.chooseCopy();
-      else if (action === "restore-cancel") backupDesk.cancelRestore();
-      else if (action === "protocol-sample") runProtocolSample();
-      return;
-    }
-    if (event.target.closest("#btn-banner-list")) openList(report.patientId.trim());
-    if (event.target.closest("[data-list-close]")) closeList();
-    if (event.target.closest("[data-settings-close]")) closeSettings();
-  });
-
-  editor.addEventListener("input", (event) => {
-    assignFromControl(event.target);
-    syncMeasureChips(event.target);
-  });
-  editor.addEventListener("change", (event) => {
-    const target = event.target;
-    if (target.dataset && target.dataset.bind) assignFromControl(target);
-    if (target.dataset && target.dataset.participant) {
-      const set = new Set(report.participants);
-      if (target.checked) set.add(target.dataset.participant);
-      else set.delete(target.dataset.participant);
-      report.participants = PARTICIPANTS.filter((name) => set.has(name));
-      markDirty();
-    }
-  });
-
-  document.getElementById("measure-root").addEventListener("click", (event) => {
-    const chip = event.target.closest("[data-measure-chip]");
-    if (!chip) return;
-    const input = [...editor.querySelectorAll("[data-bind]")].find((item) => item.dataset.bind === chip.dataset.bindTarget);
-    if (!input) return;
-    input.value = chip.dataset.measureChip;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-
-  document.getElementById("list-search").addEventListener("input", renderList);
-  document.getElementById("auto-backup-list").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-backup-file]");
-    if (button) backupDesk.restore(button.dataset.backupFile);
-  });
-  document.getElementById("list-body").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-list-action]");
-    if (!button) return;
-    const id = button.dataset.id;
-    const action = button.dataset.listAction;
-    if (action === "load") loadById(id);
-    else if (action === "dup") duplicateById(id);
-    else if (action === "del") deleteById(id);
-  });
-
-  importInput.addEventListener("change", () => {
-    const file = importInput.files && importInput.files[0];
-    importInput.value = "";
-    if (file) jsonTransfer.importFile(file);
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-      event.preventDefault();
-      if (!markerModal.hidden) {
-        marker.save();
-        return;
-      }
-      flushSave().then((ok) => {
-        if (ok) toast("保存しました。");
-      });
-      return;
-    }
-    if (event.key === "Escape") {
-      const passwordModal = document.getElementById("export-password-modal");
-      if (passwordModal && !passwordModal.hidden) return;
-      if (!markerModal.hidden) {
-        marker.requestClose();
-        return;
-      }
-      if (!settingsModal.hidden) {
-        closeSettings();
-        return;
-      }
-      if (!listModal.hidden) closeList();
-    }
-  });
-
-  window.addEventListener("beforeprint", () => {
-    renderPrint();
-    if ("inert" in printRoot) printRoot.inert = false;
-  });
-  window.addEventListener("afterprint", () => {
-    const previewing = document.body.classList.contains("print-preview");
-    if ("inert" in printRoot) printRoot.inert = !previewing;
-  });
-  window.addEventListener("beforeunload", (event) => {
-    if (!dirty && !saveTimer) return;
-    enqueueSave();
-    event.preventDefault();
-    event.returnValue = "";
-  });
-  window.addEventListener("pagehide", () => {
-    if (dirty || saveTimer) flushSave();
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && (dirty || saveTimer)) flushSave();
-  });
 }
 const LAUNCH_KEYS = [
   "patientId",
@@ -947,10 +752,6 @@ const LAUNCH_KEYS = [
   "therapistName",
   "therapistRole",
 ];
-let appReady = false;
-let lastLaunchKey = "";
-let launchChain = Promise.resolve();
-const pendingLaunch = [];
 function queryFromObject(source) {
   if (!source || typeof source !== "object") return null;
   const query = {};
@@ -973,136 +774,8 @@ function mergeQuery(base, extra) {
   if (!base && !extra) return null;
   return { ...(base || {}), ...(extra || {}) };
 }
-function queryKey(query) {
-  return JSON.stringify(LAUNCH_KEYS.map((key) => (query && query[key]) || ""));
-}
-function sameLaunchPatient(current, query) {
-  if (!current || !query) return false;
-  const patientId = (query.patientId || "").trim();
-  if (patientId) return current.patientId.trim() === patientId;
-  const patientName = (query.patientName || "").trim();
-  if (patientName) return current.patientName.trim() === patientName;
-  return false;
-}
-async function findLinkedReport(query) {
-  const patientId = (query.patientId || "").trim();
-  const patientName = (query.patientName || "").trim();
-  if (!patientId && !patientName) return null;
-  let rows = [];
-  if (patientId) {
-    rows = await db.getReportsByPatientId(patientId);
-    if (!rows.length) rows = await db.getAllReports();
-  } else {
-    rows = await db.getAllReports();
-  }
-  return matchPatientReports(rows, query);
-}
-function wantsFieldSheet(query) {
-  return Boolean(query && query.autoPrint === "fieldSheet");
-}
-async function openLinkedReport(query) {
-  if (!query) return;
-  const key = queryKey(query);
-  const printSheet = wantsFieldSheet(query);
-  const duplicate = Boolean(report && sameLaunchPatient(report, query) && key === lastLaunchKey);
-  if (duplicate && !printSheet) return;
-  if (!duplicate) {
-    const ok = await flushSave();
-    if (ok === false) return;
-    let existing = null;
-    try {
-      existing = await findLinkedReport(query);
-    } catch {
-      existing = null;
-    }
-    if (existing) {
-      const next = normalizeReport(existing);
-      const filled = fillBlankIdentity(next, query) || applyTherapistToReport(next, query);
-      applyReport(next, { persisted: !filled });
-      renderPrint();
-      if (filled) {
-        markDirty();
-        toast("保存済みの報告書を開き、空欄を補いました。");
-      } else {
-        toast("保存済みの報告書を開きました。");
-      }
-      lastLaunchKey = key;
-    } else {
-      lastLaunchKey = key;
-      const next = createNewReport(query);
-      const linked = applyQuery(next, query);
-      applyReport(next, { persisted: false });
-      renderPrint();
-      if (linked) {
-        markDirty();
-        toast("連携された患者情報を入力しました。");
-      }
-    }
-  }
-  if (printSheet) await printFieldSheet();
-}
-async function createSeparateFromPatient() {
-  if (!report || (!report.patientId.trim() && !report.patientName.trim())) return;
-  const identity = {
-    patientId: report.patientId.trim(),
-    patientName: report.patientName.trim(),
-    patientKana: report.patientKana.trim(),
-    diseaseName: report.diseaseName.trim(),
-    careType: report.careLevel === "その他" ? report.careLevelNote.trim() || "その他" : report.careLevel,
-    admissionDate: report.admissionDate,
-    therapistName: report.therapistName.trim(),
-    therapistRole: report.therapistRole,
-  };
-  const ok = await flushSave();
-  if (ok === false) return;
-  lastLaunchKey = "";
-  const next = createNewReport();
-  applyQuery(next, identity);
-  next.therapistName = identity.therapistName;
-  next.therapistRole = THERAPIST_ROLES.includes(identity.therapistRole) ? identity.therapistRole : "";
-  applyReport(next, { persisted: false });
-  renderPrint();
-  markDirty();
-  toast("同じ患者情報で、別の報告書を作成しました。");
-}
-function queueLinkedReport(query) {
-  launchChain = launchChain.then(
-    () => openLinkedReport(query),
-    () => openLinkedReport(query),
-  );
-}
-function handleExternalPatient(source) {
-  const query = queryFromObject(source);
-  if (!query) return;
-  if (!appReady) {
-    const signature = launchSignature(query);
-    if (pendingLaunch.some((item) => launchSignature(item) === signature)) return;
-    pendingLaunch.push(query);
-    return;
-  }
-  queueLinkedReport(query);
-}
-
 if (window.electronAPI && typeof window.electronAPI.onPatientDataReceived === "function") {
-  window.electronAPI.onPatientDataReceived(handleExternalPatient);
-}
-async function readLaunchQuery() {
-  const fromUrl = readQuery();
-  let fromElectron = null;
-  if (window.electronAPI && typeof window.electronAPI.getInitialPatientData === "function") {
-    try {
-      fromElectron = queryFromObject(await window.electronAPI.getInitialPatientData());
-    } catch {
-      fromElectron = null;
-    }
-  }
-  return mergeQuery(fromUrl, fromElectron);
-}
-function finishLaunch(query) {
-  if (query) lastLaunchKey = queryKey(query);
-  appReady = true;
-  const queued = pendingLaunch.splice(0);
-  for (const item of skipDuplicateInitialLaunch(query, queued)) queueLinkedReport(item);
+  window.electronAPI.onPatientDataReceived((source) => actions.handleExternalPatient(source));
 }
 
 const photoBoard = createPhotoBoard({
@@ -1125,7 +798,7 @@ const photoBoard = createPhotoBoard({
   setSubTarget(id) { subTargetId = id; },
 });
 const printFlow = createPrintFlow({
-  h, formatJaDate, toast, flushSave, markDirty,
+  h, formatJaDate, toast, flushSave: () => actions.flushSave(), markDirty,
   printRoot: () => printRoot,
   getReport: () => report,
   isPersisted: () => currentPersisted,
@@ -1138,8 +811,8 @@ async function init() {
   backupDesk.render();
   syncFolders.render();
   syncFolders.loadDefault();
-  bindEvents();
-  const query = await readLaunchQuery();
+  actions.bindEvents();
+  const query = await actions.readLaunchQuery();
   try {
     await db.openDB();
   } catch {
@@ -1147,20 +820,20 @@ async function init() {
     applyQuery(next, query);
     applyReport(next, { persisted: false });
     renderPrint();
-    if (wantsFieldSheet(query)) await printFieldSheet();
-    finishLaunch(query);
+    if (actions.wantsFieldSheet(query)) await printFieldSheet();
+    actions.finishLaunch(query);
     toast("この環境では報告書を保存できません。印刷はできます。", "error");
     const boot = document.getElementById("boot-error");
     boot.hidden = false;
     boot.textContent = "保存機能を使えない環境です。アプリを開き直すか、Chrome または Edge で開いてください。";
     return;
   }
-  if (query) await openLinkedReport(query);
+  if (query) await actions.openLinkedReport(query);
   else {
     applyReport(createNewReport(), { persisted: false });
     renderPrint();
   }
-  finishLaunch(query);
+  actions.finishLaunch(query);
 }
 
 init().catch((error) => {

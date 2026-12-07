@@ -317,6 +317,50 @@ function localCompactStamp(date = new Date()) {
   return `${date.getFullYear()}${month}${day}`;
 }
 
+function buildPdfFilename(patientName, stamp) {
+  const safe = String(patientName || "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
+    .replace(/[\s.]+$/g, "")
+    .trim();
+  const day = String(stamp || "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
+    .trim();
+  if (!safe) return `家屋調査報告書_${day}.pdf`;
+  return `${safe}様_家屋調査報告書_${day}.pdf`;
+}
+
+function ledgerPdfFilename(patientId, patientName) {
+  const clean = (value) => String(value || "").replace(/[\\/:*?"<>|]/g, "").trim();
+  const id = clean(patientId);
+  const name = clean(patientName) || "氏名未入力";
+  if (id) return `${id}_${name}_家屋調査報告書.pdf`;
+  return `${name}_家屋調査報告書.pdf`;
+}
+
+function canUseDirectory(dir) {
+  if (!dir || typeof dir !== "string") return false;
+  try {
+    if (!fs.statSync(dir).isDirectory()) return false;
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function pdfSaveDirectory() {
+  const names = ["documents", "desktop", "home"];
+  for (const name of names) {
+    try {
+      const dir = app.getPath(name);
+      if (canUseDirectory(dir)) return dir;
+    } catch {
+      /* 書類フォルダが無い、または病院PCのリダイレクト先に届かない */
+    }
+  }
+  return "";
+}
+
 async function writeBackupFile(filePath, payload) {
   const temporary = `${filePath}.writing`;
   await fs.promises.writeFile(temporary, payload, "utf8");
@@ -382,14 +426,14 @@ ipcMain.handle("save-pdf", async (event, patientName) => {
     return { success: false, message: "保存先を表示するウィンドウがありません。" };
   }
   try {
-    const { dialogPdfFilename } = await import("./js/report-link.js");
-    const filename = dialogPdfFilename(typeof patientName === "string" ? patientName : "", localCompactStamp());
+    const filename = buildPdfFilename(typeof patientName === "string" ? patientName : "", localCompactStamp());
+    const directory = pdfSaveDirectory();
     if (parent.isMinimized()) parent.restore();
     parent.show();
     parent.focus();
     const picked = await dialog.showSaveDialog(parent, {
       title: "PDFとして保存",
-      defaultPath: path.join(app.getPath("documents"), filename),
+      defaultPath: directory ? path.join(directory, filename) : filename,
       filters: [{ name: "PDFファイル", extensions: ["pdf"] }],
     });
     if (picked.canceled || !picked.filePath) return { canceled: true };
@@ -397,7 +441,8 @@ ipcMain.handle("save-pdf", async (event, patientName) => {
       printBackground: true,
       pageSize: "A4",
       landscape: false,
-      preferCSSPageSize: true,
+      preferCSSPageSize: false,
+      margins: { top: 0.39, bottom: 0.39, left: 0.47, right: 0.47 },
     });
     if (!pdfBuffer || !pdfBuffer.length) {
       return { success: false, message: "PDFが空でした。報告書の内容を確認して、もう一度保存してください。" };
@@ -414,7 +459,6 @@ ipcMain.handle("save-ledger-pdf", async (event, meta) => {
   try {
     const patientId = meta && typeof meta.patientId === "string" ? meta.patientId : "";
     const patientName = meta && typeof meta.patientName === "string" ? meta.patientName : "";
-    const { ledgerPdfFilename } = await import("./js/report-link.js");
     const filename = ledgerPdfFilename(patientId, patientName);
     const dir = path.join(app.getPath("documents"), "RehaHomeVisitReports");
     fs.mkdirSync(dir, { recursive: true });

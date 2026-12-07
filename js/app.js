@@ -1628,8 +1628,9 @@ async function savePdfFile() {
       notice = result.message || "PDFを保存できませんでした。";
       kind = "error";
     }
-  } catch {
-    notice = "PDFを保存できませんでした。";
+  } catch (error) {
+    const detail = error && error.message ? String(error.message) : "";
+    notice = detail ? `PDFを保存できませんでした（${detail}）` : "PDFを保存できませんでした。";
     kind = "error";
   } finally {
     restore();

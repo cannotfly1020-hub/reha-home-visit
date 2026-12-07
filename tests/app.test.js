@@ -231,12 +231,37 @@ test("同じ患者の既存報告書を優先し、PDF名は患者ごとに1つ"
   assert.match(read("preload.js"), /saveLedgerPdf/);
 });
 
+function functionFromMain(name) {
+  const source = read("main.js");
+  const start = source.indexOf(`function ${name}(`);
+  assert.ok(start >= 0, name);
+  let depth = 0;
+  let started = false;
+  for (let index = source.indexOf("{", start); index < source.length; index += 1) {
+    const char = source[index];
+    if (char === "{") {
+      depth += 1;
+      started = true;
+    } else if (char === "}") {
+      depth -= 1;
+      if (started && depth === 0) {
+        const body = source.slice(start, index + 1);
+        return new Function(`${body}\nreturn ${name};`)();
+      }
+    }
+  }
+  throw new Error(`${name} を切り出せません`);
+}
+
 test("PDF保存ダイアログと印刷用CSS", async () => {
-  const { dialogPdfFilename } = await load("js/report-link.js");
-  assert.equal(dialogPdfFilename("山田/太郎", "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
-  assert.equal(dialogPdfFilename('山田*"太郎', "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
-  assert.equal(dialogPdfFilename("   ", "20261207"), "家屋調査報告書_20261207.pdf");
-  assert.equal(dialogPdfFilename("", "20261207"), "家屋調査報告書_20261207.pdf");
+  const buildPdfFilename = functionFromMain("buildPdfFilename");
+  assert.equal(buildPdfFilename("山田/太郎", "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(buildPdfFilename('山田*"太郎', "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(buildPdfFilename(`山\x01田.`, "20261207"), "山田様_家屋調査報告書_20261207.pdf");
+  assert.equal(buildPdfFilename("山田太郎. ", "20261207"), "山田太郎様_家屋調査報告書_20261207.pdf");
+  assert.equal(buildPdfFilename("...", "20261207"), "家屋調査報告書_20261207.pdf");
+  assert.equal(buildPdfFilename("   ", "20261207"), "家屋調査報告書_20261207.pdf");
+  assert.equal(buildPdfFilename("", "20261207"), "家屋調査報告書_20261207.pdf");
 
   const css = read("css/print.css");
   const printMedia = css.slice(css.indexOf("@media print"));
@@ -263,7 +288,15 @@ test("PDF保存ダイアログと印刷用CSS", async () => {
   assert.match(main, /ipcMain\.handle\("save-pdf"/);
   assert.match(main, /showSaveDialog/);
   assert.match(main, /title:\s*"PDFとして保存"/);
-  assert.match(main, /printToPDF\(\{[\s\S]*printBackground:\s*true[\s\S]*pageSize:\s*"A4"[\s\S]*landscape:\s*false[\s\S]*preferCSSPageSize:\s*true/);
+  const savePdf = main.slice(main.indexOf('ipcMain.handle("save-pdf"'), main.indexOf('ipcMain.handle("save-ledger-pdf"'));
+  assert.doesNotMatch(main, /import\(\s*["']\.\/js\/report-link\.js["']\s*\)/);
+  assert.match(savePdf, /preferCSSPageSize:\s*false/);
+  assert.match(savePdf, /printBackground:\s*true/);
+  assert.match(savePdf, /pageSize:\s*"A4"/);
+  assert.match(savePdf, /landscape:\s*false/);
+  assert.match(savePdf, /top:\s*0\.39/);
+  assert.match(savePdf, /left:\s*0\.47/);
+  assert.match(read("js/app.js"), /PDFを保存できませんでした（\$\{detail\}）/);
   assert.match(main, /canceled:\s*true/);
   assert.match(main, /success:\s*true,\s*filePath/);
 });

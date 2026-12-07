@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <title>訪問調査表プレビュー</title>
+    <link rel="stylesheet" href="css/print.css" />
+    <style>
+      body { margin: 0; background: #d5dde0; }
+      .print-host { position: static; width: auto; height: auto; overflow: visible; }
+      .sheet-frame {
+        width: 210mm;
+        height: 297mm;
+        margin: 0 auto;
+        background: white;
+        box-sizing: border-box;
+        padding: 6mm 8mm;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="out"></div>
+    <script type="module">
+      import { buildFieldSheetHtml } from "./js/field-sheet-print.js";
+      const html = buildFieldSheetHtml({
+        surveyDate: "2026-12-07",
+        patientId: "P001",
+        patientName: "田中 太郎",
+        diseaseName: "右大腿骨頸部骨折",
+        careLevel: "要介護2",
+        therapistRole: "理学療法士",
+        therapistName: "佐藤 花子",
+        measurements: {
+          entrance: { step: "18", doorType: "引き戸", width: "", handrail: "片側あり" },
+          corridor: { width: "85" },
+          toilet: { type: "洋式", seatHeight: "42" },
+          bath: { tubHeight: "45", entranceStep: "8" },
+          bedroom: { bedding: "介護用ベッド", height: "40" },
+        },
+        housingProposal: "縦手すり",
+      });
+      document.getElementById("out").innerHTML = `<div class="sheet-frame">${html}</div>`;
+    </script>
+  </body>
+</html>

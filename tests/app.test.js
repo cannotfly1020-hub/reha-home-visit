@@ -340,18 +340,28 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
     housingProposal: "縦手すり",
     rehabFindings: "",
   });
-  assert.match(html, /家屋調査 現場調査票（実測メモ）/);
+  assert.match(html, /訪問調査表/);
   assert.match(html, /伊藤内科医院 リハビリテーション部/);
   assert.match(html, /田中 太郎 様/);
-  assert.match(html, /上がり框段差<\/span><span class="fs-box is-filled">18<\/span>/);
-  assert.match(html, /有効幅<\/span><span class="fs-box"><\/span><span class="fs-unit">cm<\/span>/);
-  assert.match(html, /<span class="fs-chip is-on">引き戸<\/span>/);
-  assert.match(html, /<span class="fs-chip">開き戸<\/span>/);
-  assert.match(html, /<span class="fs-person is-on">本人<\/span>/);
-  assert.match(html, /<span class="fs-person">ケアマネジャー<\/span>/);
-  assert.match(html, /階段・キッチン・洗面・その他/);
-  assert.match(html, /住宅改修・福祉用具の現場メモ/);
-  assert.match(html, /縦手すり/);
+  assert.match(html, /ID P001/);
+  assert.match(html, /2026年12月07日/);
+  assert.match(html, /<span class="fs-chip is-checked">要介護2<\/span>/);
+  assert.match(html, /右大腿骨頸部骨折/);
+  assert.match(html, /上り口の段差（[\s\S]*<span class="fs-box is-filled">18<\/span>/);
+  assert.match(html, /有効幅 <span class="fs-box"><\/span><span class="fs-unit">cm<\/span>/);
+  assert.match(html, /<span class="fs-chip is-checked">引き戸<\/span>/);
+  assert.match(html, /<span class="fs-chip">内開き<\/span>/);
+  assert.match(html, /1） 道路〜玄関/);
+  assert.match(html, /9） 台所/);
+  assert.match(html, /調理台：高さ <span class="fs-box"><\/span>/);
+  assert.match(html, /洗面までの高さ <span class="fs-box"><\/span>/);
+  assert.match(html, /主介護者/);
+  assert.match(html, /他介護者/);
+  assert.match(html, /持ち家/);
+  assert.match(html, /住宅改修の有無/);
+  assert.match(html, /本人・家族の希望/);
+  assert.match(html, /訪問者<b>理学療法士　佐藤 花子<\/b>/);
+  assert.match(html, /border-radius: 3px|fs-box/);
 
   const app = read("js/app.js");
   const main = read("main.js");
@@ -364,7 +374,10 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
   assert.match(app, /preparePrintSurface\(\)/);
   assert.match(main, /autoPrint/);
   assert.match(main, /現場調査票/);
-  assert.match(css, /@page fieldsheet\s*\{[^}]*margin:\s*7mm 9mm;/s);
+  assert.match(css, /@page fieldsheet\s*\{[^}]*margin:\s*6mm 8mm;/s);
+  assert.match(css, /min-width:\s*14mm/);
+  assert.match(css, /height:\s*5\.5mm/);
+  assert.match(css, /\.fs-chip\.is-checked/);
   assert.match(css, /print-color-adjust:\s*exact/);
   assert.doesNotMatch(css, /\.print-host[^{]*\{[^}]*display:\s*none/);
 });

@@ -238,8 +238,17 @@ body.print-preview .print-root {
   margin: 5mm;
 }
 
-.print-root.is-field-sheet,
-.field-sheet {
+body.is-printing-report {
+  print-color-adjust: exact;
+}
+
+body.is-printing-report .print-root.is-field-sheet,
+body.is-printing-report .field-sheet {
+  page: auto;
+}
+
+body.is-printing-survey .print-root.is-field-sheet,
+body.is-printing-survey .field-sheet {
   page: fieldsheet;
 }
 

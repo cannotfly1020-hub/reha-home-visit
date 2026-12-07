@@ -3,19 +3,25 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
+const { pathToFileURL } = require("url");
 
 const PROTOCOL = "reha-home-visit";
-const PATIENT_KEYS = [
-  "patientId",
-  "patientName",
-  "patientKana",
-  "diseaseName",
-  "careType",
-  "admissionDate",
-  "therapistName",
-  "therapistRole",
-];
-const FIELD_LIMIT = 400;
+
+let launchParamsPromise;
+function launchParams() {
+  if (!launchParamsPromise) {
+    launchParamsPromise = import(pathToFileURL(path.join(__dirname, "js", "launch-params.js")).href);
+  }
+  return launchParamsPromise;
+}
+
+let backupManagerPromise;
+function backupManager() {
+  if (!backupManagerPromise) {
+    backupManagerPromise = import(pathToFileURL(path.join(__dirname, "js", "backup-manager.js")).href);
+  }
+  return backupManagerPromise;
+}
 
 let mainWindow = null;
 const launchPayloadBox = { payload: null };
@@ -33,117 +39,6 @@ function stageLaunchPayload(data) {
 
 function takeLaunchPayload() {
   return claimLaunchPayload(launchPayloadBox);
-}
-
-function cleanField(value) {
-  if (value == null) return "";
-  return String(value).replace(/\s+/g, " ").trim().slice(0, FIELD_LIMIT);
-}
-
-function normalizePatient(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const data = {};
-  for (const key of PATIENT_KEYS) {
-    const text = cleanField(raw[key]);
-    if (text) data[key] = text;
-  }
-  const autoPrint = cleanField(raw.autoPrint);
-  if (autoPrint) data.autoPrint = autoPrint;
-  return Object.keys(data).length ? data : null;
-}
-
-function mergePatient(primary, extra) {
-  return normalizePatient({ ...(extra || {}), ...(primary || {}) });
-}
-
-function parseJsonPatient(text) {
-  const source = String(text || "").trim();
-  if (!source.startsWith("{")) return null;
-  try {
-    return normalizePatient(JSON.parse(source));
-  } catch {
-    return null;
-  }
-}
-
-function parseBase64Patient(text) {
-  const source = String(text || "").trim();
-  if (source.length < 8 || source.length > 20000 || !/^[A-Za-z0-9+/_=-]+$/.test(source)) return null;
-  try {
-    const normalized = source.replace(/-/g, "+").replace(/_/g, "/");
-    const decoded = Buffer.from(normalized, "base64").toString("utf8").trim();
-    return parseJsonPatient(decoded);
-  } catch {
-    return null;
-  }
-}
-
-function parsePatientDataValue(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return null;
-  const candidates = [raw];
-  try {
-    const decoded = decodeURIComponent(raw);
-    if (decoded !== raw) candidates.push(decoded);
-  } catch {
-    /* すでに復号済みの文字列でも続ける */
-  }
-  for (const candidate of candidates) {
-    const parsed = parseJsonPatient(candidate) || parseBase64Patient(candidate);
-    if (parsed) return parsed;
-  }
-  return null;
-}
-
-function parseProtocolUrl(raw) {
-  if (typeof raw !== "string" || !raw.startsWith(`${PROTOCOL}://`)) return null;
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  const data = {};
-  for (const key of PATIENT_KEYS) {
-    const text = cleanField(url.searchParams.get(key));
-    if (text) data[key] = text;
-  }
-  const autoPrint = cleanField(url.searchParams.get("autoPrint"));
-  if (autoPrint) data.autoPrint = autoPrint;
-  return Object.keys(data).length ? data : null;
-}
-
-function parseArgv(argv) {
-  const data = {};
-  const args = Array.isArray(argv) ? argv : [];
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (typeof arg !== "string") continue;
-    if (arg.startsWith(`${PROTOCOL}://`)) {
-      Object.assign(data, parseProtocolUrl(arg) || {});
-      continue;
-    }
-    if (!arg.startsWith("--")) continue;
-    const body = arg.slice(2);
-    const eq = body.indexOf("=");
-    const key = eq === -1 ? body : body.slice(0, eq);
-    let value = eq === -1 ? "" : body.slice(eq + 1);
-    if (eq === -1) {
-      const next = args[index + 1];
-      if (typeof next === "string" && !next.startsWith("-")) {
-        value = next;
-        index += 1;
-      }
-    }
-    if (key === "patientData") {
-      Object.assign(data, parsePatientDataValue(value) || {});
-      continue;
-    }
-    if (!PATIENT_KEYS.includes(key) && key !== "autoPrint") continue;
-    const text = cleanField(value);
-    if (text) data[key] = text;
-  }
-  return Object.keys(data).length ? data : null;
 }
 
 function registerProtocol() {
@@ -165,8 +60,9 @@ function focusMainWindow() {
   mainWindow.focus();
 }
 
-function deliverPatientData(data) {
-  const normalized = normalizePatient(data);
+async function deliverPatientData(data) {
+  const api = await launchParams();
+  const normalized = api.normalizePatient(data);
   if (!normalized) return;
   const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
   const pageReady = Boolean(contents && !contents.isDestroyed() && !contents.isLoading());
@@ -469,9 +365,47 @@ ipcMain.handle("select-backup-folder", async () => {
   }
 });
 
+function standardBackupDirs() {
+  const dirs = [];
+  try {
+    dirs.push(path.join(app.getPath("userData"), "auto-backups"));
+  } catch {
+    /* userData が無い環境では追加先だけを試す */
+  }
+  try {
+    dirs.push(path.join(app.getPath("documents"), "RehaHomeVisitReports", "backups"));
+  } catch {
+    /* 書類フォルダが無い環境では userData 側へ残す */
+  }
+  return dirs;
+}
+
+async function pruneBackupDir(dir, today) {
+  const { expiredBackupNames } = await backupManager();
+  let names = [];
+  try {
+    names = await fs.promises.readdir(dir);
+  } catch {
+    return;
+  }
+  for (const name of expiredBackupNames(names, today, 7)) {
+    const target = fileInsideFolder(dir, name);
+    if (!target) continue;
+    await fs.promises.rm(target, { force: true });
+  }
+}
+
+async function writeBackupDir(dir, payload, today) {
+  await fs.promises.mkdir(dir, { recursive: true });
+  const latest = fileInsideFolder(dir, "reha-home-visit-backup-latest.json");
+  const daily = fileInsideFolder(dir, `reha-home-visit-backup-${today}.json`);
+  if (!latest || !daily) throw new Error("backup path");
+  await writeBackupFile(latest, payload);
+  await writeBackupFile(daily, payload);
+  await pruneBackupDir(dir, today);
+}
+
 ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
-  const target = typeof folder === "string" ? folder.trim() : "";
-  if (!target) return { ok: false, message: "バックアップ先のフォルダが設定されていません。" };
   if (typeof payload !== "string" || !payload) return { ok: false, message: "バックアップするデータがありません。" };
   if (payload.length > 150 * 1024 * 1024) return { ok: false, message: "データが大きすぎてバックアップできませんでした。" };
   try {
@@ -482,19 +416,21 @@ ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
   } catch {
     return { ok: false, message: "バックアップデータの形式を確認してください。" };
   }
-  try {
-    const stat = await fs.promises.stat(target);
-    if (!stat.isDirectory()) return { ok: false, message: "バックアップ先がフォルダではありません。" };
-    await fs.promises.access(target, fs.constants.W_OK);
-    const latest = fileInsideFolder(target, "reha-home-visit-backup-latest.json");
-    const daily = fileInsideFolder(target, `reha-home-visit-backup-${localDayStamp()}.json`);
-    if (!latest || !daily) return { ok: false, message: "バックアップ先を確認してください。" };
-    await writeBackupFile(latest, payload);
-    await writeBackupFile(daily, payload);
-    return { ok: true, at: new Date().toISOString() };
-  } catch {
-    return { ok: false, message: "バックアップ先に書き込めませんでした。フォルダの場所と権限を確認してください。" };
+  const { resolveBackupDirs } = await backupManager();
+  const dirs = resolveBackupDirs(standardBackupDirs(), folder);
+  if (!dirs.length) return { ok: false, message: "バックアップ先を確認してください。" };
+  const today = localDayStamp();
+  let wrote = 0;
+  for (const dir of dirs) {
+    try {
+      await writeBackupDir(dir, payload, today);
+      wrote += 1;
+    } catch {
+      /* 1か所が書けなくても、残りの退避先へ続ける */
+    }
   }
+  if (!wrote) return { ok: false, message: "バックアップ先に書き込めませんでした。フォルダの場所と権限を確認してください。" };
+  return { ok: true, at: new Date().toISOString(), wrote };
 });
 
 ipcMain.handle("get-default-sync-pdf-folder", () => {
@@ -620,26 +556,40 @@ if (!gotLock) {
   registerProtocol();
 
   app.on("second-instance", (_event, argv) => {
-    const incoming = parseArgv(argv);
-    if (incoming) deliverPatientData(incoming);
     focusMainWindow();
+    launchParams()
+      .then((api) => deliverPatientData(api.parseArgv(argv)))
+      .catch((error) => {
+        console.error(error && error.message ? error.message : "launch parse failed");
+      });
   });
 
   app.on("open-url", (event, url) => {
     event.preventDefault();
-    const incoming = parseProtocolUrl(url);
-    if (incoming) deliverPatientData(incoming);
     focusMainWindow();
+    launchParams()
+      .then((api) => deliverPatientData(api.parseProtocolUrl(url)))
+      .catch((error) => {
+        console.error(error && error.message ? error.message : "launch parse failed");
+      });
   });
 
   app.whenReady().then(() => {
-    stageLaunchPayload(mergePatient(takeLaunchPayload(), parseArgv(process.argv)));
-    buildMenu();
-    createWindow();
+    launchParams()
+      .then((api) => {
+        stageLaunchPayload(api.mergePatient(takeLaunchPayload(), api.parseArgv(process.argv)));
+      })
+      .catch((error) => {
+        console.error(error && error.message ? error.message : "launch parse failed");
+      })
+      .finally(() => {
+        buildMenu();
+        createWindow();
 
-    app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    });
+        app.on("activate", () => {
+          if (BrowserWindow.getAllWindows().length === 0) createWindow();
+        });
+      });
   });
 
   app.on("window-all-closed", () => {

@@ -1,6 +1,6 @@
 /** URL連携で既存報告書を選ぶ処理と、台帳用PDFのファイル名。画面には依存しない。 */
 
-import { CARE_LEVELS, THERAPIST_ROLES } from "./templates.js";
+import { CARE_LEVELS } from "./templates.js";
 
 function blank(value) {
   return String(value || "").trim() === "";
@@ -72,11 +72,6 @@ export function fillBlankIdentity(report, query) {
       report.careLevel = "その他";
       if (blank(report.careLevelNote)) report.careLevelNote = String(query.careType).trim();
     }
-    changed = true;
-  }
-  assign("therapistName", query.therapistName);
-  if (blank(report.therapistRole) && THERAPIST_ROLES.includes(query.therapistRole)) {
-    report.therapistRole = query.therapistRole;
     changed = true;
   }
   return changed;

@@ -183,6 +183,7 @@ export const MEASUREMENT_GROUPS = [
     title: "廊下・居室",
     fields: [
       { key: "width", label: "廊下幅", unit: "cm", placeholder: "85" },
+      { key: "handrail", label: "手すり", placeholder: "なし", suggestions: ["なし", "片側あり", "両側あり"] },
       { key: "threshold", label: "敷居段差", unit: "cm", placeholder: "2" },
       {
         key: "flooring",
@@ -241,6 +242,63 @@ export const MEASUREMENT_GROUPS = [
       },
       { key: "height", label: "高さ", unit: "cm", placeholder: "40" },
       { key: "nightRoute", label: "夜間動線", placeholder: "寝室からトイレまで伝い歩き" },
+    ],
+  },
+  {
+    id: "outdoor",
+    title: "屋外",
+    fields: [
+      { key: "surface", label: "通路", placeholder: "コンクリート", suggestions: ["坂道", "コンクリート", "砂利", "土"] },
+      { key: "handrail", label: "手すり", placeholder: "なし", suggestions: ["なし", "片側あり", "両側あり"] },
+      { key: "note", label: "その他", placeholder: "" },
+    ],
+  },
+  {
+    id: "stairs",
+    title: "階段",
+    fields: [
+      { key: "presence", label: "階段", placeholder: "有", suggestions: ["有", "無"] },
+      { key: "handrail", label: "手すり", placeholder: "なし", suggestions: ["なし", "片側あり", "両側あり"] },
+      { key: "note", label: "その他", placeholder: "" },
+    ],
+  },
+  {
+    id: "living",
+    title: "居室",
+    fields: [
+      { key: "floor", label: "階", placeholder: "一階", suggestions: ["一階", "二階"] },
+      { key: "style", label: "和洋", placeholder: "洋室", suggestions: ["和室", "洋室"] },
+      { key: "doorType", label: "ドア種別", memoLabel: "ドア", placeholder: "引き戸", suggestions: ["開き戸", "引き戸"] },
+      { key: "note", label: "その他", placeholder: "" },
+    ],
+  },
+  {
+    id: "kitchen",
+    title: "台所",
+    fields: [
+      { key: "counterHeight", label: "調理台の高さ", unit: "cm", placeholder: "85" },
+      { key: "counterDepth", label: "調理台の奥行き", unit: "cm", placeholder: "60" },
+      { key: "counterWidth", label: "調理台の幅", unit: "cm", placeholder: "120" },
+      { key: "sinkHeight", label: "流し台の高さ", unit: "cm", placeholder: "80" },
+      { key: "sinkDepth", label: "流し台の深さ", unit: "cm", placeholder: "20" },
+      { key: "sinkWidth", label: "流し台の幅", unit: "cm", placeholder: "60" },
+    ],
+  },
+  {
+    id: "washroom",
+    title: "洗面所",
+    fields: [
+      { key: "height", label: "洗面までの高さ", unit: "cm", placeholder: "80" },
+      { key: "width", label: "幅", unit: "cm", placeholder: "60" },
+      { key: "note", label: "その他", placeholder: "" },
+    ],
+  },
+  {
+    id: "dressing",
+    title: "脱衣所",
+    fields: [
+      { key: "step", label: "段差", unit: "cm", placeholder: "0" },
+      { key: "note", label: "その他", placeholder: "" },
     ],
   },
 ];

@@ -54,9 +54,77 @@ function noYes(which) {
 }
 
 function handrail(value) {
-  if (value === "なし") return yesNo("無");
-  if (value === "片側あり" || value === "両側あり") return yesNo("有");
+  if (value === "なし" || value === "無") return yesNo("無");
+  if (value === "片側あり" || value === "両側あり" || value === "有") return yesNo("有");
   return yesNo("");
+}
+
+const MOVE_CHIPS = ["独歩", "杖", "歩行器", "車椅子"];
+const STAY_CHIPS = [
+  { label: "1.常に在宅", value: "常に在宅" },
+  { label: "2.必要時", value: "必要時" },
+  { label: "3.不在", value: "不在" },
+];
+
+function surveyOf(source) {
+  const survey = source.survey && typeof source.survey === "object" ? source.survey : {};
+  const housing = survey.housing && typeof survey.housing === "object" ? survey.housing : {};
+  return {
+    primary: survey.primaryCaregiver && typeof survey.primaryCaregiver === "object" ? survey.primaryCaregiver : {},
+    other: survey.otherCaregiver && typeof survey.otherCaregiver === "object" ? survey.otherCaregiver : {},
+    indoor: text(survey.indoorMobility),
+    outdoor: text(survey.outdoorMobility),
+    housing,
+  };
+}
+
+function stayDots(value) {
+  const current = text(value);
+  return dots(STAY_CHIPS.map((item) => ({ label: item.label, on: current === item.value })));
+}
+
+function written(value, wide) {
+  const shown = text(value);
+  return shown ? `<b>${esc(shown)}</b>` : blank(wide);
+}
+
+function careLine(label, person) {
+  const who = person && typeof person === "object" ? person : {};
+  return `<p><span class="fs-k">${label}</span>（${yesNo(text(who.presence))}）続柄：${written(who.relation)}／${stayDots(who.stay)}</p>`;
+}
+
+function moveLine(value) {
+  const current = text(value);
+  const known = MOVE_CHIPS.includes(current);
+  return `${dots(MOVE_CHIPS.map((label) => ({ label, on: label === current })))}<span class="fs-dot">・</span>その他（${known || !current ? blank() : written(current)}）`;
+}
+
+function floorChips(value) {
+  const current = text(value);
+  const other = current && current !== "一階" && current !== "二階" ? written(current) : blank();
+  return `a.${chip("一階", current === "一階")} b.${chip("二階", current === "二階")} c.その他（${other}）`;
+}
+
+function styleDots(value) {
+  const current = text(value);
+  return dots([
+    { label: "和室", on: current === "和室" },
+    { label: "洋室", on: current === "洋室" },
+  ]);
+}
+
+function buildingChips(housing, tenure, labels) {
+  const current = text(housing.tenure) === tenure ? text(housing.building) : "";
+  return labels
+    .map((label, index) => `${["①", "②", "③"][index]} ${chip(label, current === label)}`)
+    .join(" ");
+}
+
+function houseDetail(housing, tenure) {
+  const matched = text(housing.tenure) === tenure;
+  const floor = matched ? written(housing.floor) : blank();
+  const elevator = matched ? text(housing.elevator) : "";
+  return `${floor}階、EV（${yesNo(elevator)}）`;
 }
 
 function doorKind(value) {
@@ -123,9 +191,31 @@ export function buildFieldSheetHtml(report) {
   const tub = measure(source, "bath", "tubHeight");
   const dressStep = measure(source, "bath", "dressingStep");
   const entryStep = measure(source, "bath", "entranceStep");
+  const corridorRail = measure(source, "corridor", "handrail");
+  const outdoorSurface = measure(source, "outdoor", "surface");
+  const stairs = measure(source, "stairs", "presence");
+  const stairRail = measure(source, "stairs", "handrail");
+  const livingFloor = measure(source, "living", "floor");
+  const livingStyle = measure(source, "living", "style");
+  const livingDoor = measure(source, "living", "doorType");
+  const washHeight = measure(source, "washroom", "height");
+  const washWidth = measure(source, "washroom", "width");
+  const counterH = measure(source, "kitchen", "counterHeight");
+  const counterD = measure(source, "kitchen", "counterDepth");
+  const counterW = measure(source, "kitchen", "counterWidth");
+  const sinkH = measure(source, "kitchen", "sinkHeight");
+  const sinkD = measure(source, "kitchen", "sinkDepth");
+  const sinkW = measure(source, "kitchen", "sinkWidth");
+  const life = surveyOf(source);
+  const house = life.housing;
+  const surfaces = ["坂道", "コンクリート", "砂利", "土"].map((label) => ({ label, on: outdoorSurface === label }));
 
   const places = [
-    row("1）", "道路〜玄関", `<p>① 階段の有無（${yesNo("")}）／階段手すり（${yesNo("")}）</p><p>② 通路状況：${dots(["坂道", "コンクリート", "砂利", "土"])}</p>`),
+    row(
+      "1）",
+      "道路〜玄関",
+      `<p>① 階段の有無（${yesNo(stairs)}）／階段手すり（${handrail(stairRail)}）</p><p>② 通路状況：${dots(surfaces)}</p>`,
+    ),
     row(
       "2）",
       "玄関",
@@ -134,7 +224,7 @@ export function buildFieldSheetHtml(report) {
     row(
       "3）",
       "居室",
-      `<p>① a.${chip("一階", false)} b.${chip("二階", false)} c.その他（${blank()}）／② ${dots(["和室", "洋室"])}</p><p>③ ドアの種類：${doorKind("")}／④ その他（${blank()}）</p>`,
+      `<p>① ${floorChips(livingFloor)}／② ${styleDots(livingStyle)}</p><p>③ ドアの種類：${doorKind(livingDoor)}／④ その他（${blank()}）</p>`,
     ),
     row(
       "4）",
@@ -144,14 +234,14 @@ export function buildFieldSheetHtml(report) {
     row(
       "5）",
       "廊下",
-      `<p>① 幅（${dots(["広い", "普通", "狭い"])}／約 ${cm(corridor)}）／② 手すり（${yesNo("")}）／③ その他（${blank()}）</p>`,
+      `<p>① 幅（${dots(["広い", "普通", "狭い"])}／約 ${cm(corridor)}）／② 手すり（${handrail(corridorRail)}）／③ その他（${blank()}）</p>`,
     ),
     row(
       "6）",
       "トイレ",
       `<p>① ドアの種類：${doorKind("")}／④ その他（${blank()}）</p><p>② ${chip("和式", toiletType === "和式")}<span class="fs-dot">・</span>${chip("洋式", toiletType === "洋式")}<span class="fs-dot">・</span>${chip("簡易洋式", toiletType === "簡易洋式")}（便座高 ${cm(seat)}）</p><p>③ 入口の段差（${stepPair("")}）</p>`,
     ),
-    row("7）", "洗面台", `<p>① 洗面までの高さ ${cm("")}／幅 ${cm("")}／② その他（${blank(true)}）</p>`),
+    row("7）", "洗面台", `<p>① 洗面までの高さ ${cm(washHeight)}／幅 ${cm(washWidth)}／② その他（${blank(true)}）</p>`),
     row(
       "8）",
       "浴室",
@@ -160,7 +250,7 @@ export function buildFieldSheetHtml(report) {
     row(
       "9）",
       "台所",
-      `<p>① 調理台：高さ ${cm("")}／奥行き ${cm("")}／幅 ${cm("")}</p><p>② 流し台：高さ ${cm("")}／深さ ${cm("")}／幅 ${cm("")}</p><p>③ その他（${blank(true)}）</p>`,
+      `<p>① 調理台：高さ ${cm(counterH)}／奥行き ${cm(counterD)}／幅 ${cm(counterW)}</p><p>② 流し台：高さ ${cm(sinkH)}／深さ ${cm(sinkD)}／幅 ${cm(sinkW)}</p><p>③ その他（${blank(true)}）</p>`,
     ),
   ].join("");
 
@@ -176,22 +266,22 @@ export function buildFieldSheetHtml(report) {
     </section>
     <section class="fs-life">
       <div class="fs-split">
-        <p><span class="fs-k">主介護者</span>（${yesNo("")}）続柄：${blank()}／${dots([{ label: "1.常に在宅", on: false }, { label: "2.必要時", on: false }, { label: "3.不在", on: false }])}</p>
-        <p><span class="fs-k">他介護者</span>（${yesNo("")}）続柄：${blank()}／${dots([{ label: "1.常に在宅", on: false }, { label: "2.必要時", on: false }, { label: "3.不在", on: false }])}</p>
+        ${careLine("主介護者", life.primary)}
+        ${careLine("他介護者", life.other)}
       </div>
       <div class="fs-move">
         <span class="fs-k">移動方法</span>
         <div>
-          <p><span class="fs-sub">屋内</span>${dots(["独歩", "杖", "歩行器", "車椅子"])}<span class="fs-dot">・</span>その他（${blank()}）</p>
-          <p><span class="fs-sub">屋外</span>${dots(["独歩", "杖", "歩行器", "車椅子"])}<span class="fs-dot">・</span>その他（${blank()}）</p>
+          <p><span class="fs-sub">屋内</span>${moveLine(life.indoor)}</p>
+          <p><span class="fs-sub">屋外</span>${moveLine(life.outdoor)}</p>
         </div>
       </div>
     </section>
     <section class="fs-house">
-      <p><b>1.居住について</b> a.持ち家【① ${chip("一戸建て", false)} ② ${chip("マンション", false)}／${blank()}階、EV（${yesNo("")}）】</p>
-      <p>b.借家【① ${chip("一戸建て", false)} ② ${chip("マンション", false)} ③ ${chip("アパート・県営・市営", false)}／${blank()}階、EV（${yesNo("")}）】</p>
-      <p><b>2.住宅改修の有無</b>：${yesNo("")}（場所：${blank(true)}）</p>
-      <p><b>3.生活するうえで特に問題となるような場所</b>：（${blank(true)}）</p>
+      <p><b>1.居住について</b> a.持ち家【${buildingChips(house, "持ち家", ["一戸建て", "マンション"])}／${houseDetail(house, "持ち家")}】</p>
+      <p>b.借家【${buildingChips(house, "借家", ["一戸建て", "マンション", "アパート・県営・市営"])}／${houseDetail(house, "借家")}】</p>
+      <p><b>2.住宅改修の有無</b>：${yesNo(text(house.renovation))}（場所：${written(house.renovationPlace, true)}）</p>
+      <p><b>3.生活するうえで特に問題となるような場所</b>：（${written(house.problemPlace, true)}）</p>
     </section>
     <div class="fs-places">${places}</div>
     <footer class="fs-foot">

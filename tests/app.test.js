@@ -174,6 +174,7 @@ test("Electronの識別子と利用者ごとのインストール設定を維持
   assert.ok(pkg.build.protocols.some((item) => item.schemes.includes("reha-home-visit")));
   assert.equal(pkg.build.nsis.perMachine, false);
   assert.equal(pkg.scripts.test, "node --test tests/app.test.js");
+  assert.ok(pkg.build.files.includes("js/**/*"));
   assert.match(workflow, /npm install[\s\S]*npm test[\s\S]*electron-builder/);
   assert.match(read("preload.js"), /selectBackupFolder/);
   assert.match(read("preload.js"), /saveAutoBackup/);
@@ -392,7 +393,9 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
   assert.match(app, /autoPrint === "fieldSheet"/);
   assert.match(app, /duplicate && !printSheet/);
   assert.match(app, /preparePrintSurface\(\)/);
-  assert.match(main, /autoPrint/);
+  assert.match(app, /history\.replaceState/);
+  const { parseProtocolUrl } = await load("js/launch-params.js");
+  assert.equal(parseProtocolUrl("reha-home-visit://open?patientId=P001&autoPrint=fieldSheet").autoPrint, "fieldSheet");
   assert.match(main, /現場調査票/);
   assert.match(css, /@page fieldsheet\s*\{[^}]*margin:\s*5mm;/s);
   assert.match(css, /min-width:\s*16mm/);
@@ -524,4 +527,185 @@ test("コールドスタートの初期データは2経路でも現場調査票�
   assert.match(main, /get-initial-patient-data", \(\) => takeLaunchPayload\(\)/);
   assert.match(main, /if \(!pageReady\)/);
   assert.match(app, /skipDuplicateInitialLaunch\(query, queued\)/);
+});
+
+test("担当者の職種はURLの指定が優先され、氏名だけのときは保存済み職種を使わない", async () => {
+  const { resolveTherapistInfo, applyTherapistToReport, therapistPersistFlags, redactLaunchQuery } = await load("js/launch-params.js");
+  const saved = { therapistName: "保存 花子", therapistRole: "作業療法士" };
+
+  assert.deepEqual(resolveTherapistInfo({ therapistName: "URL 太郎" }, saved), {
+    therapistName: "URL 太郎",
+    therapistRole: "",
+  });
+  assert.deepEqual(resolveTherapistInfo({ therapistName: "URL 太郎", therapistRole: "理学療法士" }, saved), {
+    therapistName: "URL 太郎",
+    therapistRole: "理学療法士",
+  });
+  assert.deepEqual(resolveTherapistInfo({ therapistRole: "理学療法士" }, saved), {
+    therapistName: "保存 花子",
+    therapistRole: "理学療法士",
+  });
+  assert.deepEqual(resolveTherapistInfo(null, saved), {
+    therapistName: "保存 花子",
+    therapistRole: "作業療法士",
+  });
+  assert.deepEqual(resolveTherapistInfo(null, { therapistName: "保存 花子", therapistRole: "看護師" }), {
+    therapistName: "保存 花子",
+    therapistRole: "理学療法士",
+  });
+  assert.deepEqual(therapistPersistFlags({ therapistName: "URL 太郎" }), { name: true, role: false });
+  assert.deepEqual(therapistPersistFlags({ therapistName: "URL 太郎", therapistRole: "作業療法士" }), { name: true, role: true });
+  assert.equal(redactLaunchQuery({ patientName: "山田 太郎", diseaseName: "骨折", therapistName: "URL 太郎" }), "launch:patientName,diseaseName,therapistName");
+  assert.equal(redactLaunchQuery({ patientName: "山田 太郎" }).includes("山田"), false);
+
+  const kept = { therapistName: "担当", therapistRole: "理学療法士" };
+  assert.equal(applyTherapistToReport(kept, { therapistName: "別人", therapistRole: "作業療法士" }), false);
+  assert.equal(kept.therapistName, "担当");
+  assert.equal(kept.therapistRole, "理学療法士");
+
+  const blank = { therapistName: "", therapistRole: "" };
+  assert.equal(applyTherapistToReport(blank, { therapistName: "URL 太郎" }), true);
+  assert.equal(blank.therapistName, "URL 太郎");
+  assert.equal(blank.therapistRole, "");
+});
+
+test("調査票の介護・移動・住居と各場所の実測は、空欄を除いて報告書の文章になる", async () => {
+  const { emptyMeasurements } = await load("js/templates.js");
+  const { formatSurveyProfile, formatMeasurementComments, placeComment, normalizeSurveyProfile } = await load("js/survey-mapper.js");
+  const profile = normalizeSurveyProfile({
+    primaryCaregiver: { presence: "有", relation: "妻", stay: "常に在宅" },
+    otherCaregiver: { presence: "", relation: "", stay: "" },
+    indoorMobility: "杖",
+    outdoorMobility: "",
+    housing: { tenure: "持ち家", building: "一戸建て", floor: "1", elevator: "無", renovation: "", renovationPlace: "", problemPlace: "浴室" },
+  });
+  const life = formatSurveyProfile(profile);
+  assert.match(life, /主介護者：有／続柄妻／常に在宅/);
+  assert.match(life, /屋内移動：杖/);
+  assert.match(life, /住居：持ち家／一戸建て／1階／EV無/);
+  assert.match(life, /問題となる場所：浴室/);
+  assert.equal(life.includes("他介護者"), false);
+  assert.equal(life.includes("屋外移動"), false);
+  assert.equal(life.includes("住宅改修"), false);
+  assert.equal(formatSurveyProfile({}), "");
+
+  const measurements = emptyMeasurements();
+  measurements.entrance = { step: "18", doorType: "引き戸", width: "80", handrail: "なし" };
+  measurements.corridor = { width: "85", threshold: "2", flooring: "畳", handrail: "" };
+  measurements.bedroom = { bedding: "布団", height: "10", nightRoute: "" };
+  measurements.toilet = { opening: "65", type: "洋式", seatHeight: "40", transfer: "" };
+  measurements.bath = { dressingStep: "3", entranceStep: "", tubHeight: "45", welfare: "" };
+  measurements.outdoor = { surface: "砂利", handrail: "", note: "" };
+  measurements.stairs = { presence: "有", handrail: "片側あり", note: "" };
+  measurements.living = { floor: "一階", style: "和室", doorType: "", note: "" };
+  measurements.kitchen = { counterHeight: "85", counterDepth: "", counterWidth: "", sinkHeight: "", sinkDepth: "", sinkWidth: "" };
+  measurements.washroom = { height: "72", width: "", note: "" };
+  measurements.dressing = { step: "2", note: "" };
+
+  const comments = formatMeasurementComments(measurements);
+  for (const place of ["玄関・アプローチ", "屋外", "廊下・動線", "階段・その他", "寝室", "居室", "台所", "洗面所", "脱衣所", "浴室", "トイレ"]) {
+    assert.match(comments, new RegExp(place));
+  }
+  assert.match(comments, /調理台の高さ：85cm/);
+  assert.match(comments, /通路：砂利/);
+  assert.equal(comments.includes("奥行き"), false);
+  assert.equal(placeComment("台所", emptyMeasurements()), "");
+  assert.equal(placeComment("屋外", measurements).includes("上がり框"), false);
+  const legacy = emptyMeasurements();
+  legacy.entrance = { step: "18", doorType: "", width: "", handrail: "" };
+  legacy.bath = { dressingStep: "3", entranceStep: "12", tubHeight: "45", welfare: "" };
+  assert.match(placeComment("屋外", legacy), /上がり框段差：18cm/);
+  assert.equal(placeComment("洗面所", legacy), placeComment("浴室", legacy));
+  assert.match(placeComment("洗面所", measurements), /洗面までの高さ：72cm/);
+});
+
+test("報告書と調査票の出力は同時に有効にならず、失敗しても元に戻る", async () => {
+  const { createPrintController, reportPrintCssIssues } = await load("js/print-controller.js");
+  const jobs = createPrintController();
+  const events = [];
+  await assert.rejects(
+    jobs.run("report", {
+      onBegin(mode) {
+        events.push(`begin:${mode}`);
+      },
+      prepare() {
+        events.push("prepare");
+        return () => events.push("restore");
+      },
+      task() {
+        events.push("task");
+        throw new Error("print failed");
+      },
+      onEnd(mode) {
+        events.push(`end:${mode}`);
+      },
+    }),
+  );
+  assert.equal(jobs.current(), "");
+  assert.deepEqual(events, ["begin:report", "prepare", "task", "restore", "end:report"]);
+
+  let release = () => {};
+  const first = jobs.run("pdf", {
+    onBegin() {},
+    prepare() {
+      return () => {};
+    },
+    task() {
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+    onEnd() {},
+  });
+  const second = await jobs.run("survey", {
+    onBegin() {},
+    prepare() {
+      return () => {};
+    },
+    task() {},
+    onEnd() {},
+  });
+  assert.equal(second.ok, false);
+  assert.equal(second.reason, "busy");
+  assert.equal(second.active, "pdf");
+  assert.equal(jobs.current(), "pdf");
+  release();
+  const done = await first;
+  assert.equal(done.ok, true);
+  assert.equal(jobs.current(), "");
+
+  assert.deepEqual(reportPrintCssIssues(read("css/print.css")), []);
+});
+
+test("標準の退避先は追加フォルダが無くても残り、7日より古い日次ファイルだけ消す", async () => {
+  const { resolveBackupDirs, expiredBackupNames, createBackupController } = await load("js/backup-manager.js");
+  const standard = ["/user/auto-backups", "/documents/RehaHomeVisitReports/backups"];
+  assert.deepEqual(resolveBackupDirs(standard, ""), standard);
+  assert.deepEqual(resolveBackupDirs(standard, "/share"), [...standard, "/share"]);
+  assert.deepEqual(resolveBackupDirs(standard, "/user/auto-backups"), standard);
+
+  const names = [
+    "reha-home-visit-backup-latest.json",
+    "reha-home-visit-backup-2026-12-07.json",
+    "reha-home-visit-backup-2026-12-01.json",
+    "reha-home-visit-backup-2026-11-29.json",
+  ];
+  assert.deepEqual(expiredBackupNames(names, "2026-12-07", 7), ["reha-home-visit-backup-2026-11-29.json"]);
+
+  const states = [];
+  const jobs = createBackupController({
+    debounceMs: 5,
+    isAvailable: () => true,
+    readExtraFolder: () => "",
+    save() {
+      return Promise.resolve({ ok: true, at: "2026-12-07T00:00:00.000Z" });
+    },
+    onStatus(state) {
+      states.push(state);
+    },
+    onSaved() {},
+  });
+  const saved = await jobs.run();
+  assert.equal(saved.ok, true);
+  assert.deepEqual(states, ["saving", "saved"]);
 });

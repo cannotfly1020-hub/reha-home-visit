@@ -8,6 +8,15 @@ import { createFieldSheetController, withFieldSheetPrint } from "./field-sheet-s
 import { launchSignature, skipDuplicateInitialLaunch } from "./launch-once.js";
 import { fillBlankIdentity, matchPatientReports } from "./report-link.js";
 import {
+  applyTherapistToReport,
+  patientQueryFromSearch,
+  resolveTherapistInfo,
+  therapistPersistFlags,
+} from "./launch-params.js";
+import { formatSurveyProfile, normalizeSurveyProfile, placeComment } from "./survey-mapper.js";
+import { createPrintController, printBodyClass } from "./print-controller.js";
+import { createBackupController } from "./backup-manager.js";
+import {
   CARE_LEVELS,
   CLINIC,
   LOCATION_TAGS,
@@ -15,7 +24,6 @@ import {
   PARTICIPANTS,
   THERAPIST_ROLES,
   emptyMeasurements,
-  measurementMemo,
   phrasesFor,
 } from "./templates.js";
 
@@ -276,7 +284,7 @@ function normalizeReport(raw) {
   const participants = Array.isArray(raw.participants)
     ? PARTICIPANTS.filter((name) => raw.participants.includes(name))
     : [];
-  const role = THERAPIST_ROLES.includes(raw.therapistRole) ? raw.therapistRole : readStoredRole();
+  const role = THERAPIST_ROLES.includes(raw.therapistRole) ? raw.therapistRole : "";
   return {
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : createId(),
     createdAt: toTime(raw.createdAt),
@@ -292,7 +300,8 @@ function normalizeReport(raw) {
     participants,
     participantNote: str(raw.participantNote),
     therapistRole: role,
-    therapistName: raw.therapistName == null ? readStoredName() : str(raw.therapistName),
+    therapistName: raw.therapistName == null ? "" : str(raw.therapistName),
+    survey: normalizeSurveyProfile(raw.survey),
     measurements,
     photos: Array.isArray(raw.photos) ? raw.photos.map(normalizePhoto).filter(Boolean) : [],
     housingProposal: str(raw.housingProposal),
@@ -300,18 +309,31 @@ function normalizeReport(raw) {
   };
 }
 
-function createNewReport() {
-  return normalizeReport({
+function savedTherapistPrefs() {
+  return { therapistName: readStoredName(), therapistRole: readStoredRole() };
+}
+
+function rememberTherapist(query) {
+  const flags = therapistPersistFlags(query);
+  if (flags.name) writeLocal(LS_NAME, String(query.therapistName).trim());
+  if (flags.role) writeLocal(LS_ROLE, query.therapistRole);
+}
+
+function createNewReport(query) {
+  const next = normalizeReport({
     id: createId(),
     createdAt: Date.now(),
     updatedAt: Date.now(),
     surveyDate: todayISO(),
-    therapistRole: readStoredRole(),
-    therapistName: readStoredName(),
     measurements: emptyMeasurements(),
     participants: [],
     photos: [],
   });
+  const resolved = resolveTherapistInfo(query, savedTherapistPrefs());
+  next.therapistName = resolved.therapistName;
+  next.therapistRole = resolved.therapistRole;
+  rememberTherapist(query);
+  return next;
 }
 
 function getPath(obj, path) {
@@ -391,6 +413,7 @@ function buildChoices() {
   for (const level of CARE_LEVELS) care.append(h("option", { value: level }, level));
 
   const role = document.getElementById("therapist-role");
+  role.append(h("option", { value: "" }, "未選択"));
   for (const item of THERAPIST_ROLES) role.append(h("option", { value: item }, item));
 
   const participants = document.getElementById("participant-list");
@@ -556,9 +579,27 @@ function canAutoBackup() {
 }
 
 let defaultSyncPdfFolder = "";
-let backupTimer = 0;
-let backupRunning = false;
-let backupAgain = false;
+const backupJobs = createBackupController({
+  debounceMs: BACKUP_DEBOUNCE_MS,
+  isAvailable: () => canAutoBackup(),
+  readExtraFolder: () => readLocal(LS_BACKUP_FOLDER),
+  async save(folder) {
+    const all = await db.getAllReports();
+    const payload = JSON.stringify({
+      app: "reha-home-visit",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      reports: all,
+    });
+    return window.electronAPI.saveAutoBackup(folder, payload);
+  },
+  onStatus: (state, text) => setBackupStatus(state, text),
+  onSaved(at) {
+    writeLocal(LS_BACKUP_AT, at);
+    const timeEl = document.getElementById("backup-time");
+    if (timeEl) timeEl.textContent = formatDateTime(Date.parse(at));
+  },
+});
 
 function setBackupStatus(state, text) {
   const status = document.getElementById("backup-status");
@@ -576,7 +617,7 @@ function renderBackupSettings() {
   const folder = readLocal(LS_BACKUP_FOLDER);
   const pathEl = document.getElementById("backup-path");
   const timeEl = document.getElementById("backup-time");
-  if (pathEl) pathEl.textContent = folder || "未設定";
+  if (pathEl) pathEl.textContent = folder || "未設定（標準の退避先のみ）";
   const at = readLocal(LS_BACKUP_AT);
   if (timeEl) timeEl.textContent = at ? formatDateTime(Date.parse(at)) : "まだありません";
   const clearButton = document.getElementById("backup-clear");
@@ -584,51 +625,11 @@ function renderBackupSettings() {
 }
 
 function scheduleAutoBackup() {
-  if (!canAutoBackup() || !readLocal(LS_BACKUP_FOLDER)) return;
-  if (backupTimer) clearTimeout(backupTimer);
-  backupTimer = setTimeout(() => {
-    backupTimer = 0;
-    runAutoBackup();
-  }, BACKUP_DEBOUNCE_MS);
+  backupJobs.schedule();
 }
 
-async function runAutoBackup() {
-  if (!canAutoBackup()) return;
-  const folder = readLocal(LS_BACKUP_FOLDER);
-  if (!folder) return;
-  if (backupRunning) {
-    backupAgain = true;
-    return;
-  }
-  backupRunning = true;
-  setBackupStatus("saving", "バックアップ中…");
-  try {
-    const all = await db.getAllReports();
-    const payload = JSON.stringify({
-      app: "reha-home-visit",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      reports: all,
-    });
-    const result = await window.electronAPI.saveAutoBackup(folder, payload);
-    if (!result || result.ok !== true) {
-      setBackupStatus("error", (result && result.message) || "バックアップ先に書き込めませんでした。");
-      return;
-    }
-    const at = result.at || new Date().toISOString();
-    writeLocal(LS_BACKUP_AT, at);
-    const timeEl = document.getElementById("backup-time");
-    if (timeEl) timeEl.textContent = formatDateTime(Date.parse(at));
-    setBackupStatus("saved", "バックアップしました");
-  } catch {
-    setBackupStatus("error", "バックアップ先に書き込めませんでした。");
-  } finally {
-    backupRunning = false;
-    if (backupAgain) {
-      backupAgain = false;
-      scheduleAutoBackup();
-    }
-  }
+function runAutoBackup() {
+  return backupJobs.run();
 }
 
 async function chooseBackupFolder() {
@@ -648,13 +649,10 @@ async function chooseBackupFolder() {
 }
 
 function clearBackupFolder() {
-  if (backupTimer) {
-    clearTimeout(backupTimer);
-    backupTimer = 0;
-  }
+  backupJobs.cancel();
   removeLocal(LS_BACKUP_FOLDER);
   renderBackupSettings();
-  setBackupStatus("idle", "自動バックアップは停止しています");
+  setBackupStatus("idle", "追加の保存先を解除しました。標準の退避先への控えは続きます");
 }
 
 function canSyncPdfFolder() {
@@ -740,7 +738,7 @@ function openSettings() {
   renderSyncPdfSettings();
   loadDefaultSyncPdfFolder();
   if (!document.getElementById("backup-status").textContent) {
-    setBackupStatus("idle", readLocal(LS_BACKUP_FOLDER) ? "保存のたびにこのフォルダへ控えを書きます" : "フォルダを選ぶと、保存のたびに控えを書きます");
+    setBackupStatus("idle", "標準の退避先へ、保存のたびに控えを残します");
   }
   settingsModal.hidden = false;
   syncModalLock();
@@ -818,33 +816,21 @@ async function hintExistingPatient(patientId) {
   }
 }
 
+function stripLaunchQuery() {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.search) return;
+    url.search = "";
+    history.replaceState(null, "", `${url.pathname}${url.hash}`);
+  } catch {
+    /* 履歴を消せない環境では、読み取った値だけを使う */
+  }
+}
+
 function readQuery() {
-  const params = new URLSearchParams(window.location.search);
-  const keys = [
-    "patientId",
-    "patientName",
-    "patientKana",
-    "diseaseName",
-    "careType",
-    "admissionDate",
-    "therapistName",
-    "therapistRole",
-  ];
-  const query = {};
-  let any = false;
-  for (const key of keys) {
-    const value = params.get(key);
-    if (value != null && value.trim()) {
-      query[key] = value.trim();
-      any = true;
-    }
-  }
-  const autoPrint = params.get("autoPrint");
-  if (autoPrint != null && autoPrint.trim()) {
-    query.autoPrint = autoPrint.trim();
-    any = true;
-  }
-  return any ? query : null;
+  const query = patientQueryFromSearch(window.location.search);
+  stripLaunchQuery();
+  return query;
 }
 
 function applyQuery(target, query) {
@@ -861,14 +847,6 @@ function applyQuery(target, query) {
       target.careLevel = "その他";
       target.careLevelNote = query.careType;
     }
-  }
-  if (query.therapistRole && THERAPIST_ROLES.includes(query.therapistRole)) {
-    target.therapistRole = query.therapistRole;
-    writeLocal(LS_ROLE, query.therapistRole);
-  }
-  if (query.therapistName) {
-    target.therapistName = query.therapistName;
-    writeLocal(LS_NAME, query.therapistName);
   }
   return Boolean(
     query.patientId || query.patientName || query.patientKana || query.diseaseName || query.careType || query.admissionDate,
@@ -1038,7 +1016,7 @@ function applyMeasureToPhoto(photo, { silent = false } = {}) {
     if (!silent) toast("場所を選んでから調査票メモを反映してください");
     return "notag";
   }
-  const memo = measurementMemo(photo.locationTag, report.measurements);
+  const memo = placeComment(photo.locationTag, report.measurements);
   if (!memo) {
     if (!silent) toast("該当場所の調査票メモが未入力です");
     return "empty";
@@ -1068,7 +1046,7 @@ function applyMeasuresToAll() {
     if (applyMeasureToPhoto(photo, { silent: true }) === "applied") applied += 1;
   }
   if (!applied) {
-    const hasMemo = report.photos.some((photo) => measurementMemo(photo.locationTag, report.measurements));
+    const hasMemo = report.photos.some((photo) => placeComment(photo.locationTag, report.measurements));
     toast(hasMemo ? "反映できる新しい調査票メモはありません" : "該当場所の調査票メモが未入力です");
     return;
   }
@@ -1555,6 +1533,8 @@ function renderReportDocument() {
   blocks.push(buildTitle(), buildInfoTable());
   const measures = buildMeasureSection();
   if (measures) blocks.push(measures);
+  const life = buildLifeSection();
+  if (life) blocks.push(life);
   blocks.push(buildPhotoSection(), buildFindings());
   printRoot.replaceChildren(...blocks);
   const previewing = document.body.classList.contains("print-preview");
@@ -1562,15 +1542,19 @@ function renderReportDocument() {
   if ("inert" in printRoot) printRoot.inert = !previewing;
 }
 
+function signedTherapist(role, name) {
+  const safeRole = THERAPIST_ROLES.includes(role) ? role : "";
+  const safeName = String(name || "").trim() || "〇〇 〇〇";
+  return safeRole ? `${safeRole}　${safeName}` : safeName;
+}
+
 function buildTitle() {
   const name = report.patientName.trim() || "〇〇〇〇";
-  const role = THERAPIST_ROLES.includes(report.therapistRole) ? report.therapistRole : "理学療法士";
-  const therapist = report.therapistName.trim() || "〇〇 〇〇";
   return h("header", { class: "print-doc-head" }, [
     h("h1", { class: "print-title" }, `${name}様 家屋調査報告書`),
     h("div", { class: "print-sign" }, [
       h("p", {}, `${CLINIC.name} ${CLINIC.department}`),
-      h("p", { class: "print-sign-name" }, `${role}　${therapist}`),
+      h("p", { class: "print-sign-name" }, signedTherapist(report.therapistRole, report.therapistName)),
     ]),
   ]);
 }
@@ -1579,7 +1563,7 @@ function buildInfoTable() {
   const care = [report.careLevel, report.careLevelNote.trim()].filter(Boolean).join("　");
   const people = report.participants.slice();
   if (report.participantNote.trim()) people.push(report.participantNote.trim());
-  const therapist = `${report.therapistRole || "理学療法士"}　${report.therapistName.trim() || "〇〇 〇〇"}`;
+  const therapist = signedTherapist(report.therapistRole, report.therapistName);
   const table = h("table", { class: "print-table print-info" }, [
     h("tbody", {}, [
       infoPair("調査日", formatJaDate(report.surveyDate), "患者ID", report.patientId),
@@ -1599,6 +1583,15 @@ function infoPair(th1, td1, th2, td2) {
 
 function infoSpan(label, value) {
   return h("tr", {}, [h("th", {}, label), h("td", { colspan: "3" }, value || "")]);
+}
+
+function buildLifeSection() {
+  const text = formatSurveyProfile(report.survey);
+  if (!text) return null;
+  return h("section", { class: "print-block" }, [
+    h("h2", {}, "生活環境"),
+    ...text.split("\n").map((line) => h("p", { class: "print-prose" }, line)),
+  ]);
 }
 
 function buildMeasureSection() {
@@ -1699,6 +1692,33 @@ async function preparePrintSurface(paint = renderPrint) {
   };
 }
 
+const printJobs = createPrintController();
+
+async function runPrintJob(mode, task) {
+  try {
+    const outcome = await printJobs.run(mode, {
+      onBegin() {
+        document.body.classList.remove("is-printing-report", "is-printing-survey");
+        const className = printBodyClass(mode);
+        if (className) document.body.classList.add(className);
+      },
+      async prepare() {
+        if (mode === "survey") return preparePrintSurface(paintFieldSheet);
+        return preparePrintSurface();
+      },
+      task,
+      onEnd() {
+        document.body.classList.remove("is-printing-report", "is-printing-survey");
+      },
+    });
+    if (outcome && outcome.ok === false) toast("別の出力が進行中です。", "error");
+    return outcome;
+  } catch {
+    toast("出力を完了できませんでした。", "error");
+    return { ok: false };
+  }
+}
+
 async function saveLedgerPdf() {
   if (!report) return;
   if (!report.patientId.trim() && !report.patientName.trim()) {
@@ -1712,70 +1732,65 @@ async function saveLedgerPdf() {
     const saved = await flushSave();
     if (saved === false) return;
   }
-  const restoreLedger = await preparePrintSurface();
-  let notice = "";
-  let kind = "info";
-  try {
-    if (!window.electronAPI || typeof window.electronAPI.saveLedgerPdf !== "function") {
-      notice = "報告書は保存しました。フォルダへのPDF出力はインストールしたアプリで行えます。";
-      return;
-    }
-    const result = await window.electronAPI.saveLedgerPdf({
-      patientId: report.patientId,
-      patientName: report.patientName,
-    });
-    if (!result || result.ok !== true) {
-      notice = (result && result.message) || "PDFを出力できませんでした。";
+  await runPrintJob("pdf", async () => {
+    let notice = "";
+    let kind = "info";
+    try {
+      if (!window.electronAPI || typeof window.electronAPI.saveLedgerPdf !== "function") {
+        notice = "報告書は保存しました。フォルダへのPDF出力はインストールしたアプリで行えます。";
+        return;
+      }
+      const result = await window.electronAPI.saveLedgerPdf({
+        patientId: report.patientId,
+        patientName: report.patientName,
+      });
+      if (!result || result.ok !== true) {
+        notice = (result && result.message) || "PDFを出力できませんでした。";
+        kind = "error";
+        return;
+      }
+      notice = "保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）";
+    } catch {
+      notice = "PDFを出力できませんでした。";
       kind = "error";
-      return;
     }
-    notice = "保存し、PDFを出力しました（リハ管理アプリの患者台帳からも開けます）";
-  } catch {
-    notice = "PDFを出力できませんでした。";
-    kind = "error";
-  } finally {
-    restoreLedger();
-  }
-  if (notice) toast(notice, kind);
+    if (notice) toast(notice, kind);
+  });
 }
 
 async function savePdfFile() {
   const patientName = report && report.patientName ? report.patientName.trim() : "";
   const patientId = report && report.patientId ? report.patientId.trim() : "";
-  if (!window.electronAPI || typeof window.electronAPI.savePdf !== "function") {
-    renderPrint();
-    await decodePrintImages();
-    toast("印刷ダイアログで『PDFに保存』を選択してください");
-    window.print();
-    return;
-  }
-  const restore = await preparePrintSurface();
-  let notice = "";
-  let kind = "info";
-  try {
-    const result = await window.electronAPI.savePdf({
-      patientId,
-      patientName,
-      syncFolderPath: readLocal(LS_SYNC_PDF_FOLDER),
-    });
-    if (!result || result.canceled) return;
-    if (result.success) {
-      notice = result.syncWarning
-        ? `PDFを保存しました。連携フォルダには残せませんでした（${result.syncWarning}）`
-        : "PDFを保存しました";
+  await runPrintJob("pdf", async () => {
+    if (!window.electronAPI || typeof window.electronAPI.savePdf !== "function") {
+      toast("印刷ダイアログで『PDFに保存』を選択してください");
+      window.print();
+      return;
     }
-    else {
-      notice = result.message || "PDFを保存できませんでした。";
+    let notice = "";
+    let kind = "info";
+    try {
+      const result = await window.electronAPI.savePdf({
+        patientId,
+        patientName,
+        syncFolderPath: readLocal(LS_SYNC_PDF_FOLDER),
+      });
+      if (!result || result.canceled) return;
+      if (result.success) {
+        notice = result.syncWarning
+          ? `PDFを保存しました。連携フォルダには残せませんでした（${result.syncWarning}）`
+          : "PDFを保存しました";
+      } else {
+        notice = result.message || "PDFを保存できませんでした。";
+        kind = "error";
+      }
+    } catch (error) {
+      const detail = error && error.message ? String(error.message) : "";
+      notice = detail ? `PDFを保存できませんでした（${detail}）` : "PDFを保存できませんでした。";
       kind = "error";
     }
-  } catch (error) {
-    const detail = error && error.message ? String(error.message) : "";
-    notice = detail ? `PDFを保存できませんでした（${detail}）` : "PDFを保存できませんでした。";
-    kind = "error";
-  } finally {
-    restore();
-  }
-  if (notice) toast(notice, kind);
+    if (notice) toast(notice, kind);
+  });
 }
 
 function paintFieldSheet() {
@@ -1787,25 +1802,20 @@ function paintFieldSheet() {
 }
 
 async function executeFieldSheetPrint() {
-  if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
-    const restore = await preparePrintSurface(paintFieldSheet);
-    let failed = false;
-    try {
-      const result = await window.electronAPI.printReport();
-      failed = Boolean(result && result.ok === false && !result.cancelled && result.message);
-    } catch {
-      failed = true;
-    } finally {
-      restore();
+  await runPrintJob("survey", async () => {
+    if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
+      let failed = false;
+      try {
+        const result = await window.electronAPI.printReport();
+        failed = Boolean(result && result.ok === false && !result.cancelled && result.message);
+      } catch {
+        failed = true;
+      }
+      if (failed) toast("現場調査票を印刷できませんでした。", "error");
+      return;
     }
-    if (failed) toast("現場調査票を印刷できませんでした。", "error");
-    return;
-  }
-  paintFieldSheet();
-  if ("inert" in printRoot) printRoot.inert = false;
-  printRoot.setAttribute("aria-hidden", "false");
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  window.print();
+    window.print();
+  });
 }
 
 async function printFieldSheet() {
@@ -1814,23 +1824,20 @@ async function printFieldSheet() {
 }
 
 async function doPrint() {
-  if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
-    const restore = await preparePrintSurface();
-    let failed = false;
-    try {
-      const result = await window.electronAPI.printReport();
-      failed = Boolean(result && result.ok === false && !result.cancelled && result.message);
-    } catch {
-      failed = true;
-    } finally {
-      restore();
+  await runPrintJob("report", async () => {
+    if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
+      let failed = false;
+      try {
+        const result = await window.electronAPI.printReport();
+        failed = Boolean(result && result.ok === false && !result.cancelled && result.message);
+      } catch {
+        failed = true;
+      }
+      if (failed) toast("印刷を開始できませんでした。", "error");
+      return;
     }
-    if (failed) toast("印刷を開始できませんでした。", "error");
-    return;
-  }
-  renderPrint();
-  await decodePrintImages();
-  window.print();
+    window.print();
+  });
 }
 
 async function createAndSwitch() {
@@ -2147,7 +2154,8 @@ async function openLinkedReport(query) {
     }
     if (existing) {
       const next = normalizeReport(existing);
-      const filled = fillBlankIdentity(next, query);
+      const filled = fillBlankIdentity(next, query) || applyTherapistToReport(next, query);
+      rememberTherapist(query);
       applyReport(next, { persisted: !filled });
       renderPrint();
       if (filled) {
@@ -2159,7 +2167,7 @@ async function openLinkedReport(query) {
       lastLaunchKey = key;
     } else {
       lastLaunchKey = key;
-      const next = createNewReport();
+      const next = createNewReport(query);
       const linked = applyQuery(next, query);
       applyReport(next, { persisted: false });
       renderPrint();
@@ -2189,6 +2197,8 @@ async function createSeparateFromPatient() {
   lastLaunchKey = "";
   const next = createNewReport();
   applyQuery(next, identity);
+  next.therapistName = identity.therapistName;
+  next.therapistRole = THERAPIST_ROLES.includes(identity.therapistRole) ? identity.therapistRole : "";
   applyReport(next, { persisted: false });
   renderPrint();
   markDirty();
@@ -2246,15 +2256,10 @@ async function init() {
   loadDefaultSyncPdfFolder();
   bindEvents();
   const query = await readLaunchQuery();
-  if (readQuery()) {
-    const url = new URL(window.location.href);
-    url.search = "";
-    history.replaceState(null, "", `${url.pathname}${url.hash}`);
-  }
   try {
     await db.openDB();
   } catch {
-    const next = createNewReport();
+    const next = createNewReport(query);
     applyQuery(next, query);
     applyReport(next, { persisted: false });
     renderPrint();

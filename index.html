@@ -118,6 +118,96 @@
               <span>担当セラピスト</span>
               <input id="therapist-name" type="text" data-bind="therapistName" autocomplete="off" placeholder="山田 太郎" />
             </label>
+            <label class="field">
+              <span>主介護者</span>
+              <select data-bind="survey.primaryCaregiver.presence">
+                <option value="">未選択</option>
+                <option>有</option>
+                <option>無</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>主介護者の続柄</span>
+              <input type="text" data-bind="survey.primaryCaregiver.relation" autocomplete="off" placeholder="例: 妻" />
+            </label>
+            <label class="field">
+              <span>主介護者の在宅</span>
+              <select data-bind="survey.primaryCaregiver.stay">
+                <option value="">未選択</option>
+                <option value="常に在宅">常に在宅</option>
+                <option value="必要時">必要時</option>
+                <option value="不在">不在</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>他介護者</span>
+              <select data-bind="survey.otherCaregiver.presence">
+                <option value="">未選択</option>
+                <option>有</option>
+                <option>無</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>他介護者の続柄</span>
+              <input type="text" data-bind="survey.otherCaregiver.relation" autocomplete="off" placeholder="例: 長男" />
+            </label>
+            <label class="field">
+              <span>他介護者の在宅</span>
+              <select data-bind="survey.otherCaregiver.stay">
+                <option value="">未選択</option>
+                <option value="常に在宅">常に在宅</option>
+                <option value="必要時">必要時</option>
+                <option value="不在">不在</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>屋内の移動</span>
+              <input type="text" data-bind="survey.indoorMobility" autocomplete="off" placeholder="独歩、杖、歩行器、車椅子" />
+            </label>
+            <label class="field">
+              <span>屋外の移動</span>
+              <input type="text" data-bind="survey.outdoorMobility" autocomplete="off" placeholder="独歩、杖、歩行器、車椅子" />
+            </label>
+            <label class="field">
+              <span>住居</span>
+              <select data-bind="survey.housing.tenure">
+                <option value="">未選択</option>
+                <option>持ち家</option>
+                <option>借家</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>建物</span>
+              <input type="text" data-bind="survey.housing.building" autocomplete="off" placeholder="一戸建て、マンション" />
+            </label>
+            <label class="field">
+              <span>階</span>
+              <input type="text" data-bind="survey.housing.floor" autocomplete="off" placeholder="1" />
+            </label>
+            <label class="field">
+              <span>エレベーター</span>
+              <select data-bind="survey.housing.elevator">
+                <option value="">未選択</option>
+                <option>有</option>
+                <option>無</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>住宅改修</span>
+              <select data-bind="survey.housing.renovation">
+                <option value="">未選択</option>
+                <option>有</option>
+                <option>無</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>改修した場所</span>
+              <input type="text" data-bind="survey.housing.renovationPlace" autocomplete="off" placeholder="例: 玄関、トイレ" />
+            </label>
+            <label class="field span-2">
+              <span>問題となる場所</span>
+              <input type="text" data-bind="survey.housing.problemPlace" autocomplete="off" placeholder="例: 浴室のまたぎ" />
+            </label>
           </div>
         </div>
       </details>
@@ -190,7 +280,7 @@
     <footer class="screen-footer">
       <p>伊藤内科医院 リハビリテーション部</p>
       <p>
-        報告書はこの端末の中に保存されます。インストールしたアプリでは「データ管理」から別フォルダへ自動バックアップできます。共用のパソコンでは取り扱いに注意してください。
+        報告書はこの端末の中に保存されます。インストールしたアプリは標準の退避先へ自動で控えを残します。院内の共有フォルダは「データ管理」から追加できます。共用のパソコンでは取り扱いに注意してください。
       </p>
     </footer>
 
@@ -231,9 +321,10 @@
                 <button type="button" class="btn btn-secondary" data-app="pick-backup">📂 自動バックアップ先フォルダを設定</button>
                 <button type="button" class="btn btn-secondary" id="backup-clear" data-app="clear-backup" hidden>設定を解除</button>
               </div>
-              <p class="settings-line">保存先：<span id="backup-path">未設定</span></p>
+              <p class="hint">標準の退避先へは、追加フォルダを選ばなくても保存のたびに控えを残します。下のフォルダは院内共有などの追加先です。</p>
+              <p class="settings-line">追加の保存先：<span id="backup-path">未設定</span></p>
               <p class="settings-line">最終バックアップ：<span id="backup-time">まだありません</span></p>
-              <p id="backup-status" class="settings-status" data-state="idle">フォルダを選ぶと、保存のたびに控えを書きます</p>
+              <p id="backup-status" class="settings-status" data-state="idle">標準の退避先へ、保存のたびに控えを残します</p>
             </div>
           </section>
           <section>

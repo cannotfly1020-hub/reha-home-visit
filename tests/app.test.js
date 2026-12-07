@@ -368,3 +368,114 @@ test("現場調査票は入力済みを印字し、空欄は測定ボックス�
   assert.match(css, /print-color-adjust:\s*exact/);
   assert.doesNotMatch(css, /\.print-host[^{]*\{[^}]*display:\s*none/);
 });
+
+test("現場調査票の印刷中は250ms後も報告書で上書きされず、完了後に戻る", async () => {
+  const { createFieldSheetController, withFieldSheetPrint, PREVIEW_REFRESH_MS } = await load("js/field-sheet-session.js");
+  let printing = false;
+  let timer = 0;
+  let root = "";
+  const state = {
+    get printing() {
+      return printing;
+    },
+    set printing(value) {
+      printing = value;
+    },
+    get timer() {
+      return timer;
+    },
+    set timer(value) {
+      timer = value;
+    },
+  };
+  const session = createFieldSheetController({
+    isPrinting: () => printing,
+    setPrinting(value) {
+      printing = value;
+    },
+    getTimer: () => timer,
+    setTimer(value) {
+      timer = value;
+    },
+    hasReport: () => true,
+    renderPrint() {
+      if (printing) return;
+      root = "家屋調査報告書";
+    },
+    runPrint: () => Promise.resolve(),
+  });
+  function renderPrint() {
+    if (printing) return;
+    root = "家屋調査報告書";
+  }
+  function schedulePreviewRefresh() {
+    if (printing) return;
+    session.schedulePreviewRefresh();
+  }
+  renderPrint();
+  schedulePreviewRefresh();
+  const job = withFieldSheetPrint(
+    state,
+    async () => {
+      root = "現場調査票";
+      schedulePreviewRefresh();
+      await new Promise((resolve) => setTimeout(resolve, PREVIEW_REFRESH_MS + 40));
+    },
+    renderPrint,
+  );
+  await new Promise((resolve) => setTimeout(resolve, PREVIEW_REFRESH_MS + 20));
+  assert.equal(root, "現場調査票");
+  await job;
+  assert.equal(root, "家屋調査報告書");
+  assert.equal(printing, false);
+
+  const app = read("js/app.js");
+  assert.equal((app.match(/if \(isPrintingFieldSheet\) return;/g) || []).length, 2);
+  assert.match(app, /withFieldSheetPrint\(fieldSheetState, executeFieldSheetPrint, renderPrint\)/);
+});
+
+test("コールドスタートの初期データは2経路でも現場調査票の印刷は1回", async () => {
+  const claimLaunchPayload = functionFromMain("claimLaunchPayload");
+  const { skipDuplicateInitialLaunch } = await load("js/launch-once.js");
+  const payload = { patientId: "P001", autoPrint: "fieldSheet" };
+
+  function opensFor(order) {
+    const box = { payload: { ...payload } };
+    let opens = 0;
+    const open = (data) => {
+      if (data && data.autoPrint === "fieldSheet") opens += 1;
+    };
+    const pending = [];
+    const take = (intoPending) => {
+      const data = claimLaunchPayload(box);
+      if (!data) return null;
+      if (intoPending) pending.push(data);
+      else open(data);
+      return data;
+    };
+    let initial = null;
+    if (order === "event-first") {
+      take(true);
+      initial = take(false);
+    } else {
+      initial = take(false);
+      take(true);
+    }
+    for (const item of skipDuplicateInitialLaunch(initial, pending)) open(item);
+    return opens;
+  }
+
+  assert.equal(opensFor("event-first"), 1);
+  assert.equal(opensFor("initial-first"), 1);
+
+  const again = { patientId: "P001", autoPrint: "fieldSheet" };
+  const later = skipDuplicateInitialLaunch(null, [again, { ...again, patientId: "P002" }]);
+  assert.equal(later.length, 2);
+
+  const main = read("main.js");
+  const app = read("js/app.js");
+  assert.match(main, /did-finish-load[\s\S]*takeLaunchPayload\(\)/);
+  assert.match(main, /get-initial-patient-data", \(\) => takeLaunchPayload\(\)/);
+  assert.match(main, /if \(!pageReady\)/);
+  assert.match(app, /skipDuplicateInitialLaunch\(query, queued\)/);
+});

@@ -4,6 +4,8 @@ import { createCanvasMarker } from "./canvas-marker.js";
 import { createCropper } from "./cropper.js";
 import { normalizePhoto } from "./photo-model.js";
 import { buildFieldSheetHtml } from "./field-sheet-print.js";
+import { createFieldSheetController, withFieldSheetPrint } from "./field-sheet-session.js";
+import { launchSignature, skipDuplicateInitialLaunch } from "./launch-once.js";
 import { fillBlankIdentity, matchPatientReports } from "./report-link.js";
 import {
   CARE_LEVELS,
@@ -49,6 +51,44 @@ let saveVersion = 0;
 let saveTimer = 0;
 let saveChain = Promise.resolve(true);
 let previewTimer = 0;
+let isPrintingFieldSheet = false;
+const fieldSheetState = {
+  get printing() {
+    return isPrintingFieldSheet;
+  },
+  set printing(value) {
+    isPrintingFieldSheet = value;
+  },
+  get timer() {
+    return previewTimer;
+  },
+  set timer(value) {
+    previewTimer = value;
+  },
+};
+const fieldSheetSession = createFieldSheetController({
+  isPrinting() {
+    return isPrintingFieldSheet;
+  },
+  setPrinting(value) {
+    isPrintingFieldSheet = value;
+  },
+  getTimer() {
+    return previewTimer;
+  },
+  setTimer(value) {
+    previewTimer = value;
+  },
+  hasReport() {
+    return Boolean(report);
+  },
+  renderPrint() {
+    renderPrint();
+  },
+  runPrint() {
+    return executeFieldSheetPrint();
+  },
+});
 let hintTimer = 0;
 let toastTimer = 0;
 let filling = false;
@@ -731,11 +771,8 @@ async function runProtocolSample() {
 }
 
 function schedulePreviewRefresh() {
-  if (previewTimer) clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => {
-    previewTimer = 0;
-    renderPrint();
-  }, 250);
+  if (isPrintingFieldSheet) return;
+  fieldSheetSession.schedulePreviewRefresh();
 }
 
 function assignFromControl(control) {
@@ -1495,6 +1532,11 @@ function setPreviewMode(on) {
 }
 
 function renderPrint() {
+  if (isPrintingFieldSheet) return;
+  renderReportDocument();
+}
+
+function renderReportDocument() {
   printRoot.classList.remove("is-field-sheet");
   if (!report) return;
   const blocks = [];
@@ -1744,8 +1786,7 @@ function paintFieldSheet() {
   if ("inert" in printRoot) printRoot.inert = !previewing;
 }
 
-async function printFieldSheet() {
-  if (!report) return;
+async function executeFieldSheetPrint() {
   if (window.electronAPI && typeof window.electronAPI.printReport === "function") {
     const restore = await preparePrintSurface(paintFieldSheet);
     let failed = false;
@@ -1756,7 +1797,6 @@ async function printFieldSheet() {
       failed = true;
     } finally {
       restore();
-      renderPrint();
     }
     if (failed) toast("現場調査票を印刷できませんでした。", "error");
     return;
@@ -1765,8 +1805,12 @@ async function printFieldSheet() {
   if ("inert" in printRoot) printRoot.inert = false;
   printRoot.setAttribute("aria-hidden", "false");
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  window.addEventListener("afterprint", () => renderPrint(), { once: true });
   window.print();
+}
+
+async function printFieldSheet() {
+  if (!report) return;
+  await withFieldSheetPrint(fieldSheetState, executeFieldSheetPrint, renderPrint);
 }
 
 async function doPrint() {
@@ -2162,6 +2206,8 @@ function handleExternalPatient(source) {
   const query = queryFromObject(source);
   if (!query) return;
   if (!appReady) {
+    const signature = launchSignature(query);
+    if (pendingLaunch.some((item) => launchSignature(item) === signature)) return;
     pendingLaunch.push(query);
     return;
   }
@@ -2189,7 +2235,7 @@ function finishLaunch(query) {
   if (query) lastLaunchKey = queryKey(query);
   appReady = true;
   const queued = pendingLaunch.splice(0);
-  for (const item of queued) queueLinkedReport(item);
+  for (const item of skipDuplicateInitialLaunch(query, queued)) queueLinkedReport(item);
 }
 
 async function init() {

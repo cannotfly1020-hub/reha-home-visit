@@ -18,7 +18,22 @@ const PATIENT_KEYS = [
 const FIELD_LIMIT = 400;
 
 let mainWindow = null;
-let initialPatientData = null;
+const launchPayloadBox = { payload: null };
+
+function claimLaunchPayload(box) {
+  if (!box || typeof box !== "object") return null;
+  const payload = box.payload == null ? null : box.payload;
+  box.payload = null;
+  return payload;
+}
+
+function stageLaunchPayload(data) {
+  launchPayloadBox.payload = data || null;
+}
+
+function takeLaunchPayload() {
+  return claimLaunchPayload(launchPayloadBox);
+}
 
 function cleanField(value) {
   if (value == null) return "";
@@ -153,10 +168,12 @@ function focusMainWindow() {
 function deliverPatientData(data) {
   const normalized = normalizePatient(data);
   if (!normalized) return;
-  initialPatientData = normalized;
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const contents = mainWindow.webContents;
-  if (!contents || contents.isDestroyed() || contents.isLoading()) return;
+  const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  const pageReady = Boolean(contents && !contents.isDestroyed() && !contents.isLoading());
+  if (!pageReady) {
+    stageLaunchPayload(normalized);
+    return;
+  }
   contents.send("patient-data-received", normalized);
 }
 
@@ -296,8 +313,9 @@ function createWindow() {
   });
 
   mainWindow.webContents.on("did-finish-load", () => {
-    if (initialPatientData && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("patient-data-received", initialPatientData);
+    const data = takeLaunchPayload();
+    if (data && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("patient-data-received", data);
     }
   });
 
@@ -583,7 +601,7 @@ ipcMain.handle("save-ledger-pdf", async (event, meta) => {
   }
 });
 
-ipcMain.handle("get-initial-patient-data", () => initialPatientData);
+ipcMain.handle("get-initial-patient-data", () => takeLaunchPayload());
 ipcMain.handle("print-report", async (event) => {
   try {
     await printContents(event.sender);
@@ -615,7 +633,7 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
-    initialPatientData = mergePatient(initialPatientData, parseArgv(process.argv));
+    stageLaunchPayload(mergePatient(takeLaunchPayload(), parseArgv(process.argv)));
     buildMenu();
     createWindow();
 

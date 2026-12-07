@@ -902,3 +902,141 @@ test("app.js は描画を分けて 1300 行未満になっている", () => {
   const count = read("js/app.js").split("\n").length;
   assert.ok(count < 1300, `js/app.js は ${count} 行`);
 });
+
+test("暗号化エンベロープは復号でき、旧平文も読め、複製は別IDになる", async () => {
+  const { sealBackupPayload, openBackupPayload, reportsForRestore, writeBackupDirectory, readBackupFile } = await load("js/backup-manager.js");
+  const payload = JSON.stringify({ reports: [{ id: "same", patientName: "山田 太郎" }] });
+  const codec = {
+    available: () => true,
+    encrypt(plain) {
+      return Buffer.from(`ENC:${plain}`, "utf8");
+    },
+    decrypt(buffer) {
+      const text = Buffer.from(buffer).toString("utf8");
+      if (!text.startsWith("ENC:")) throw new Error("bad");
+      return text.slice(4);
+    },
+  };
+  const sealed = sealBackupPayload(payload, codec);
+  const envelope = JSON.parse(sealed);
+  assert.equal(envelope.encrypted, true);
+  assert.equal(envelope.format, "electron-safeStorage-v1");
+  assert.equal(sealed.includes("山田"), false);
+  const opened = openBackupPayload(sealed, codec);
+  assert.equal(opened.ok, true);
+  assert.equal(opened.data.reports[0].patientName, "山田 太郎");
+  const legacy = openBackupPayload(payload, codec);
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.data.reports[0].id, "same");
+  assert.equal(sealBackupPayload(payload, { available: () => false }), payload);
+  assert.equal(openBackupPayload(sealed, null).ok, false);
+
+  const copied = reportsForRestore(opened.data.reports, ["same"], "copy", () => "copy-1");
+  assert.equal(copied[0].id, "copy-1");
+  assert.equal(copied[0].patientName, "山田 太郎");
+  assert.notEqual(copied[0].id, "same");
+  assert.equal(reportsForRestore(opened.data.reports, ["same"], "overwrite", () => "copy-1")[0].id, "same");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reha-seal-"));
+  const io = {
+    async mkdir() {
+      await fs.promises.mkdir(dir, { recursive: true });
+    },
+    async readdir() {
+      return fs.promises.readdir(dir);
+    },
+    async stat(name) {
+      const info = await fs.promises.stat(path.join(dir, name));
+      return { mtimeMs: info.mtimeMs, size: info.size };
+    },
+    async readFile(name) {
+      return fs.promises.readFile(path.join(dir, name), "utf8");
+    },
+    async remove(name) {
+      await fs.promises.rm(path.join(dir, name), { force: true });
+    },
+    async writeAtomic(name, body) {
+      await fs.promises.writeFile(path.join(dir, name), body);
+    },
+  };
+  await writeBackupDirectory(io, "2026-12-07", sealed);
+  const stored = await readBackupFile(io, "reha-home-visit-backup-latest.json", codec);
+  assert.equal(stored.ok, true);
+  assert.equal(stored.data.reports[0].id, "same");
+  await fs.promises.writeFile(path.join(dir, "reha-home-visit-backup-2026-12-06.json"), payload);
+  const oldFile = await readBackupFile(io, "reha-home-visit-backup-2026-12-06.json", codec);
+  assert.equal(oldFile.ok, true);
+  assert.equal(oldFile.data.reports[0].patientName, "山田 太郎");
+  await fs.promises.rm(dir, { recursive: true, force: true });
+  assert.match(read("main.js"), /safeStorage\.encryptString/);
+  assert.match(read("main.js"), /safeStorage\.decryptString/);
+});
+
+test("長い氏名と所見と横並び写真は印字DOMに残り、A4の枠を突き抜けない指定がある", async () => {
+  const { mountReport } = await load("js/print-dom-builder.js");
+  const name = `長い氏名${"あ".repeat(80)}`;
+  const disease = `疾患${"大腿".repeat(40)}`;
+  const findings = `所見${"リ".repeat(520)}`;
+  const proposal = `提案${"A".repeat(500)}`;
+  const comment = `段差${"手すり".repeat(80)}`;
+  const report = {
+    patientName: name,
+    therapistRole: "理学療法士",
+    therapistName: "佐藤",
+    surveyDate: "2026-12-07",
+    patientId: "P100",
+    patientKana: "",
+    diseaseName: disease,
+    careLevel: "",
+    careLevelNote: "",
+    admissionDate: "",
+    participants: [],
+    participantNote: "",
+    measurements: {},
+    survey: {},
+    housingProposal: proposal,
+    rehabFindings: findings,
+    photos: [
+      { id: "p1", locationTag: "玄関", comment, main: { originalImage: "data:image/gif;base64,AA" }, sub: { originalImage: "data:image/gif;base64,BB" } },
+      { id: "p2", locationTag: "トイレ", comment: "短い", main: { originalImage: "data:image/gif;base64,CC" }, sub: null },
+    ],
+  };
+  const blocks = mountReport(report, h, (iso) => iso);
+  const nodes = blocks.flatMap((block) => collect(block));
+  const text = nodes.filter((item) => typeof item === "string").join("");
+  assert.ok(text.includes(name));
+  assert.ok(text.includes(disease));
+  assert.ok(text.includes(findings));
+  assert.ok(text.includes(proposal));
+  assert.ok(text.includes(comment));
+  const tables = nodes.filter((node) => node.className === "print-photo-table");
+  const pairs = nodes.filter((node) => node.className === "print-photo-pair");
+  const images = nodes.filter((node) => node.tag === "img");
+  assert.equal(tables.length, 2);
+  assert.equal(pairs.length, 1);
+  assert.equal(images.length, 3);
+  const css = read("css/print.css");
+  assert.match(css, /\.print-title,[\s\S]*\.print-prose,[\s\S]*\.print-comment,[\s\S]*overflow-wrap:\s*anywhere;\s*word-break:\s*break-word;/);
+  assert.match(css, /\.print-table\s*\{[^}]*table-layout:\s*fixed;/s);
+  assert.match(css, /\.print-photo-table\s*\{[^}]*table-layout:\s*fixed;/s);
+  assert.match(css, /\.print-photo-img img\s*\{[^}]*max-width:\s*100%;[\s\S]*object-fit:\s*contain;/);
+  assert.match(css, /\.print-photo-img \.print-photo-pair img\s*\{[^}]*max-width:\s*100%;[\s\S]*object-fit:\s*contain;/s);
+});
+
+test("印刷モジュールは連携フォルダの操作を持たず、分割ファイルが肥大化していない", () => {
+  const printDom = read("js/print-dom-builder.js");
+  const printCtl = read("js/print-controller.js");
+  const storage = read("js/storage-sync-ui.js");
+  assert.equal(printDom.includes("selectSyncPdfFolder"), false);
+  assert.equal(printDom.includes("createSyncFolderControls"), false);
+  assert.equal(printCtl.includes("selectSyncPdfFolder"), false);
+  assert.equal(printCtl.includes("backup-restore"), false);
+  assert.match(storage, /selectSyncPdfFolder/);
+  assert.match(storage, /既存データに上書き|chooseOverwrite/);
+  assert.ok(printDom.split("\n").length < 560, printDom.split("\n").length);
+  assert.ok(printCtl.split("\n").length < 80);
+  assert.ok(storage.split("\n").length < 420);
+  assert.ok(read("js/app.js").split("\n").length < 1300);
+  const pkg = JSON.parse(read("package.json"));
+  assert.ok(pkg.build.files.includes("js/**/*"));
+});

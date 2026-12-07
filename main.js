@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
@@ -377,6 +377,24 @@ function standardBackupDirs() {
   }
 }
 
+function backupCodec() {
+  return {
+    available() {
+      try {
+        return safeStorage.isEncryptionAvailable();
+      } catch {
+        return false;
+      }
+    },
+    encrypt(plain) {
+      return safeStorage.encryptString(plain);
+    },
+    decrypt(buffer) {
+      return safeStorage.decryptString(buffer);
+    },
+  };
+}
+
 function backupIo(dir) {
   return {
     async mkdir() {
@@ -410,8 +428,9 @@ function backupIo(dir) {
 }
 
 async function writeBackupDir(dir, payload, today) {
-  const { writeBackupDirectory } = await backupManager();
-  await writeBackupDirectory(backupIo(dir), today, payload);
+  const { writeBackupDirectory, sealBackupPayload } = await backupManager();
+  const stored = sealBackupPayload(payload, backupCodec());
+  await writeBackupDirectory(backupIo(dir), today, stored);
 }
 
 ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
@@ -445,7 +464,7 @@ ipcMain.handle("save-auto-backup", async (_event, folder, payload) => {
 ipcMain.handle("list-auto-backups", async () => {
   const { listBackupFiles } = await backupManager();
   try {
-    const files = await listBackupFiles(backupIo(autoBackupDir()));
+    const files = await listBackupFiles(backupIo(autoBackupDir()), backupCodec());
     return { ok: true, files };
   } catch {
     return { ok: true, files: [] };
@@ -455,7 +474,7 @@ ipcMain.handle("list-auto-backups", async () => {
 ipcMain.handle("load-auto-backup", async (_event, fileName) => {
   const { readBackupFile, safeBackupFileName } = await backupManager();
   if (!safeBackupFileName(fileName)) return { ok: false, message: "バックアップファイルを特定できません。" };
-  return readBackupFile(backupIo(autoBackupDir()), fileName);
+  return readBackupFile(backupIo(autoBackupDir()), fileName, backupCodec());
 });
 
 ipcMain.handle("open-auto-backup-folder", async () => {

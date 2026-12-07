@@ -8,9 +8,10 @@ import { launchSignature, skipDuplicateInitialLaunch } from "./launch-once.js";
 import { fillBlankIdentity, matchPatientReports } from "./report-link.js";
 import { applyTherapistToReport, patientQueryFromSearch, resolveTherapistInfo } from "./launch-params.js";
 import { normalizeSurveyProfile, placeComment } from "./survey-mapper.js";
-import { createBackupController, createBackupDesk } from "./backup-manager.js";
+import { createBackupController, reportsForRestore } from "./backup-manager.js";
+import { createBackupDesk, createSyncFolderControls } from "./storage-sync-ui.js";
 import { createPhotoBoard } from "./photo-card-renderer.js";
-import { createPrintFlow, createSyncFolderControls, fillChoiceFields, fillMeasureFields, fillSavedReportList } from "./print-dom-builder.js";
+import { createPrintFlow, fillChoiceFields, fillMeasureFields, fillSavedReportList } from "./print-dom-builder.js";
 import {
   CARE_LEVELS,
   MEASUREMENT_GROUPS,
@@ -481,6 +482,7 @@ const backupDesk = createBackupDesk({
   runJobs: () => backupJobs.run(),
   toast,
   h,
+  existingIds: async () => (await db.getAllReports()).map((item) => item.id),
   restoreReports,
 });
 const syncFolders = createSyncFolderControls({
@@ -769,26 +771,39 @@ async function importBackup(file) {
   }
   return restoreReports(reports);
 }
-async function restoreReports(reports) {
+async function restoreReports(reports, mode) {
   if (!reports.length) {
     toast("報告書が入っていないファイルです。", "error");
     return;
   }
-  const overlap = reports.some((item) => report && item.id === report.id);
-  const message = overlap
-    ? `${reports.length}件を復元します。編集中の報告書と同じIDがあるため、ファイルの内容で置き換わります。`
-    : `${reports.length}件を復元します。同じIDの報告書は上書きされます。`;
-  if (!window.confirm(message)) return;
+  const chosen = mode === "copy" || mode === "overwrite" ? mode : "";
+  let next = reports;
+  if (chosen === "copy") {
+    const existing = await db.getAllReports();
+    next = reportsForRestore(reports, existing.map((item) => item.id), "copy", createId);
+  } else if (!chosen) {
+    const overlap = reports.some((item) => report && item.id === report.id);
+    const message = overlap
+      ? `${reports.length}件を復元します。編集中の報告書と同じIDがあるため、ファイルの内容で置き換わります。`
+      : `${reports.length}件を復元します。同じIDの報告書は上書きされます。`;
+    if (!window.confirm(message)) return;
+  }
   try {
     await flushSave();
-    await db.putReports(reports);
+    await db.putReports(next);
   } catch {
     toast("復元に失敗しました。", "error");
     return;
   }
-  toast(`${reports.length}件を復元しました。`);
-  if (overlap) {
-    const fresh = reports.find((item) => item.id === report.id);
+  if (chosen === "copy") {
+    toast(`${next.length}件を別の報告書として追加しました。`);
+    hintExistingPatient(report.patientId.trim());
+    return;
+  }
+  toast(`${next.length}件を復元しました。`);
+  const replaced = next.some((item) => report && item.id === report.id);
+  if (replaced) {
+    const fresh = next.find((item) => item.id === report.id);
     applyReport(normalizeReport(cloneReport(fresh)), { persisted: true });
   } else {
     hintExistingPatient(report.patientId.trim());
@@ -867,6 +882,9 @@ function bindEvents() {
       else if (action === "clear-backup") backupDesk.clear();
       else if (action === "refresh-auto-backups") backupDesk.refreshList();
       else if (action === "open-auto-backup-folder") backupDesk.openFolder();
+      else if (action === "restore-overwrite") backupDesk.chooseOverwrite();
+      else if (action === "restore-copy") backupDesk.chooseCopy();
+      else if (action === "restore-cancel") backupDesk.cancelRestore();
       else if (action === "protocol-sample") runProtocolSample();
       return;
     }

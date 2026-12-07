@@ -326,12 +326,20 @@
               <p class="settings-line">最終バックアップ：<span id="backup-time">まだありません</span></p>
               <p id="backup-status" class="settings-status" data-state="idle">アプリ専用の退避先へ、保存のたびに控えを残します</p>
               <h3>自動退避データ（直近7日分）からの復元</h3>
-              <p class="hint">保存済みの自動バックアップを選ぶと、その場で報告書を戻せます。</p>
+              <p class="hint">保存済みの自動バックアップを選ぶと、その場で報告書を戻せます。暗号化できる環境では、自動退避を端末の保護機能で包みます。</p>
               <div class="settings-actions">
                 <button type="button" class="btn btn-secondary" data-app="refresh-auto-backups">退避一覧を表示</button>
                 <button type="button" class="btn btn-secondary" data-app="open-auto-backup-folder">退避フォルダを開く</button>
               </div>
               <div id="auto-backup-list"></div>
+              <div id="backup-restore-choice" hidden>
+                <p id="backup-restore-message" class="hint"></p>
+                <div class="settings-actions">
+                  <button type="button" class="btn btn-primary btn-small" data-app="restore-overwrite">既存データに上書きして復元</button>
+                  <button type="button" class="btn btn-secondary btn-small" data-app="restore-copy">新しい報告書（別ID・コピー）として復元</button>
+                  <button type="button" class="btn btn-secondary btn-small" data-app="restore-cancel">やめる</button>
+                </div>
+              </div>
             </div>
           </section>
           <section>

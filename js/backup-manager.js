@@ -92,6 +92,71 @@ export function installedBackupDirs(userDataDir, extraFolder) {
   return resolveBackupDirs(standard, extraFolder);
 }
 
+const BACKUP_ENVELOPE_FORMAT = "electron-safeStorage-v1";
+
+/** 暗号化できるときだけ包む。できない環境では平文のまま返す。 */
+export function sealBackupPayload(plainText, codec) {
+  const plain = String(plainText ?? "");
+  let available = false;
+  try {
+    available = Boolean(codec && typeof codec.available === "function" && codec.available());
+  } catch {
+    available = false;
+  }
+  if (!available || typeof codec.encrypt !== "function") return plain;
+  try {
+    const raw = codec.encrypt(plain);
+    const payload = Buffer.from(raw).toString("base64");
+    return JSON.stringify({ encrypted: true, format: BACKUP_ENVELOPE_FORMAT, payload });
+  } catch {
+    return plain;
+  }
+}
+
+/** 暗号化エンベロープも、以前の平文JSONも、報告書の配列に戻す。 */
+export function openBackupPayload(text, codec) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { ok: false, message: "バックアップデータの形式を確認してください。" };
+  }
+  if (data && data.encrypted === true) {
+    if (!codec || typeof codec.decrypt !== "function") {
+      return { ok: false, message: "この端末では暗号化された控えを読めません。" };
+    }
+    try {
+      const plain = codec.decrypt(Buffer.from(String(data.payload || ""), "base64"));
+      const decoded = JSON.parse(typeof plain === "string" ? plain : Buffer.from(plain).toString("utf8"));
+      if (!decoded || typeof decoded !== "object" || Array.isArray(decoded) || !Array.isArray(decoded.reports)) {
+        return { ok: false, message: "バックアップデータの形式を確認してください。" };
+      }
+      return { ok: true, data: decoded };
+    } catch {
+      return { ok: false, message: "控えを復号できませんでした。" };
+    }
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.reports)) {
+    return { ok: false, message: "バックアップデータの形式を確認してください。" };
+  }
+  return { ok: true, data };
+}
+
+/** 上書きはそのまま、複製は既存と重ならないIDを採る。 */
+export function reportsForRestore(reports, existingIds, mode, createId) {
+  const source = Array.isArray(reports) ? reports : [];
+  if (mode !== "copy") return source.map((item) => ({ ...item }));
+  const taken = new Set((existingIds || []).map((id) => String(id)));
+  return source.map((item) => {
+    let id = "";
+    do {
+      id = String(typeof createId === "function" ? createId() : "");
+    } while (!id || taken.has(id));
+    taken.add(id);
+    return { ...item, id };
+  });
+}
+
 export async function writeBackupDirectory(io, todayStamp, payload) {
   await io.mkdir();
   await io.writeAtomic("reha-home-visit-backup-latest.json", payload);
@@ -102,7 +167,7 @@ export async function writeBackupDirectory(io, todayStamp, payload) {
   }
 }
 
-export async function listBackupFiles(io) {
+export async function listBackupFiles(io, codec) {
   let names = [];
   try {
     names = await io.readdir();
@@ -115,8 +180,8 @@ export async function listBackupFiles(io) {
     const stat = await io.stat(name);
     let reportCount = null;
     try {
-      const data = JSON.parse(await io.readFile(name));
-      if (data && Array.isArray(data.reports)) reportCount = data.reports.length;
+      const opened = openBackupPayload(await io.readFile(name), codec || io.codec);
+      if (opened.ok) reportCount = opened.data.reports.length;
     } catch {
       reportCount = null;
     }
@@ -131,7 +196,7 @@ export async function listBackupFiles(io) {
   return rows;
 }
 
-export async function readBackupFile(io, fileName) {
+export async function readBackupFile(io, fileName, codec) {
   const name = safeBackupFileName(fileName);
   if (!name) return { ok: false, message: "バックアップファイルを特定できません。" };
   let text = "";
@@ -140,131 +205,7 @@ export async function readBackupFile(io, fileName) {
   } catch {
     return { ok: false, message: "バックアップを読み込めませんでした。" };
   }
-  try {
-    const data = JSON.parse(text);
-    if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.reports)) {
-      return { ok: false, message: "バックアップデータの形式を確認してください。" };
-    }
-    return { ok: true, data };
-  } catch {
-    return { ok: false, message: "バックアップデータの形式を確認してください。" };
-  }
-}
-
-export function createBackupDesk(ctx) {
-  function available() {
-    const api = window.electronAPI;
-    return Boolean(api && typeof api.selectBackupFolder === "function" && typeof api.saveAutoBackup === "function");
-  }
-
-  function setStatus(state, text) {
-    const status = document.getElementById("backup-status");
-    if (!status) return;
-    status.dataset.state = state;
-    status.textContent = text;
-  }
-
-  function render() {
-    const desktop = available();
-    const note = document.getElementById("backup-browser-note");
-    const panel = document.getElementById("backup-desktop");
-    if (note) note.hidden = desktop;
-    if (panel) panel.hidden = !desktop;
-    const folder = ctx.readFolder();
-    const pathEl = document.getElementById("backup-path");
-    const timeEl = document.getElementById("backup-time");
-    if (pathEl) pathEl.textContent = folder || "未設定（アプリ専用の退避先のみ）";
-    const at = ctx.readAt();
-    if (timeEl) timeEl.textContent = at ? ctx.formatWhen(at) : "まだありません";
-    const clearButton = document.getElementById("backup-clear");
-    if (clearButton) clearButton.hidden = !folder;
-  }
-
-  async function choose() {
-    if (!available()) return;
-    let result;
-    try {
-      result = await window.electronAPI.selectBackupFolder();
-    } catch {
-      setStatus("error", "フォルダを選べませんでした。");
-      return;
-    }
-    if (!result || result.canceled || !result.path) return;
-    ctx.writeFolder(result.path);
-    render();
-    setStatus("saving", "最初のバックアップを書き出しています…");
-    ctx.runJobs();
-  }
-
-  function clear() {
-    ctx.cancelJobs();
-    ctx.clearFolder();
-    render();
-    setStatus("idle", "追加の保存先を解除しました。アプリ専用の退避先への控えは続きます");
-  }
-
-  async function refreshList() {
-    const container = document.getElementById("auto-backup-list");
-    if (!container || !ctx.h) return;
-    const api = window.electronAPI;
-    if (!api || typeof api.listAutoBackups !== "function") {
-      fillAutoBackupList(container, [], ctx.h);
-      return;
-    }
-    try {
-      const result = await api.listAutoBackups();
-      fillAutoBackupList(container, (result && result.files) || [], ctx.h);
-    } catch {
-      fillAutoBackupList(container, [], ctx.h);
-    }
-  }
-
-  async function openFolder() {
-    const api = window.electronAPI;
-    if (!api || typeof api.openAutoBackupFolder !== "function") return;
-    try {
-      const result = await api.openAutoBackupFolder();
-      if (result && result.ok === false) ctx.toast(result.message || "フォルダを開けませんでした。", "error");
-    } catch {
-      ctx.toast("フォルダを開けませんでした。", "error");
-    }
-  }
-
-  async function restore(fileName) {
-    const api = window.electronAPI;
-    if (!api || typeof api.loadAutoBackup !== "function") return;
-    let loaded;
-    try {
-      loaded = await api.loadAutoBackup(fileName);
-    } catch {
-      ctx.toast("バックアップを読み込めませんでした。", "error");
-      return;
-    }
-    if (!loaded || loaded.ok === false || !loaded.data || !Array.isArray(loaded.data.reports)) {
-      ctx.toast((loaded && loaded.message) || "バックアップを読み込めませんでした。", "error");
-      return;
-    }
-    await ctx.restoreReports(loaded.data.reports);
-  }
-
-  return { available, setStatus, render, choose, clear, refreshList, openFolder, restore };
-}
-
-export function fillAutoBackupList(container, rows, h) {
-  container.replaceChildren();
-  if (!rows.length) {
-    container.append(h("p", { class: "hint" }, "自動退避はまだありません。"));
-    return;
-  }
-  for (const row of rows) {
-    const count = row.reportCount == null ? `${row.bytes}バイト` : `${row.reportCount}件`;
-    const button = h(
-      "button",
-      { type: "button", class: "btn btn-secondary btn-small", "data-backup-file": row.name },
-      "この控えを復元",
-    );
-    container.append(h("p", { class: "settings-line" }, [`${row.name}（${count}）`, button]));
-  }
+  return openBackupPayload(text, codec || io.codec);
 }
 
 /** 直近 keepDays 日より古い日次ファイル名。latest は対象にしない。 */
